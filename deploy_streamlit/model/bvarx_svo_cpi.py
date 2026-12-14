@@ -54,15 +54,19 @@ FINAL_HYPER = dict(core.FINAL_HYPER)
 # Dolaylı kanallar (ADM->ENE/FOOD/SERV, FOOD->BG/SERV) hesaba katılarak toplam h=0 hedeflerine hizalanmıştır:
 #   SERV %30-38 | BASICGOOD %27-30 | FOOD ~%25 | ENERGCPI %10-15 | ADMPRIC %10-13
 A0_CPI_PRIOR_MU = {
+    2: 0.000,              # BASKET: eşanlı çifte-sayımı önleyip 4Ç~%36 / 8Ç~%41'e hizalar
     IDX_OGAP: -0.040,
-    IDX_ADMPRIC: +0.050,   # ADMPRIC->ENE/FOOD/BG/SERV dolaylı çifte-sayımını dengeleyerek toplam h=0 ~%12-13'e hizalar
+    IDX_WAGE: 0.000,       # WAGE: FOOD/BG/SERV üzerine eşanlı çifte-sayımı önleyip 4Ç~%31-32'ye hizalar
+    IDX_ADMPRIC: +0.050,   # ADMPRIC->ENE/FOOD/BG/SERV dolaylı çifte-sayımını dengeleyerek toplam h=0 ~%12-15'e hizalar
     IDX_ENERGCPI: -0.075,  # Dolaylı kanallarla toplam h=0 ~%12.5 (%10-15)
     IDX_FOOD: -0.140,      # FOOD->BG/SERV dolaylı kanallarıyla toplam h=0 ~%25.5 (~%25)
     IDX_BASICGOOD: -0.270, # BG->SERV dolaylı kanalıyla toplam h=0 ~%28.5 (%27-30)
     IDX_SERV: -0.335,      # Toplam h=0 ~%34 (%30-38)
 }
 A0_CPI_PRIOR_SD = {
+    2: 0.015,
     IDX_OGAP: 0.030,
+    IDX_WAGE: 0.015,
     IDX_ADMPRIC: 0.012,
     IDX_ENERGCPI: 0.015,
     IDX_FOOD: 0.015,
@@ -203,6 +207,13 @@ def fit_villani_bvarx_svo_cpi(
     B0_prior[IDX_CPI, IDX_OGAP] = OGAP_B0_CPI
     B0_prior[IDX_SERV, IDX_OGAP] = OGAP_B0_SERV
     V_lag[IDX_CPI, IDX_OGAP] = OGAP_B0_SD ** 2
+    # BASKET & WAGE CPI gecikme büzüştürmesi (BASKET 8Ç~%41, WAGE 4Ç~%31-32)
+    B0_prior[IDX_CPI, 2] = 0.030
+    V_lag[IDX_CPI, 2] = 0.025 ** 2
+    B0_prior[IDX_CPI, IDX_WAGE] = 0.000
+    V_lag[IDX_CPI, IDX_WAGE] = 0.018 ** 2
+    B0_prior[IDX_CPI, n + IDX_WAGE] = 0.000
+    V_lag[IDX_CPI, n + IDX_WAGE] = 0.015 ** 2
     V_lag[IDX_SERV, IDX_OGAP] = OGAP_B0_SD ** 2
 
     free_cols = [np.array(list(range(k_lag)) + [k_lag + j for j in range(m_exo) if exo_mask[ii, j]], dtype=int) for ii in range(n)]
