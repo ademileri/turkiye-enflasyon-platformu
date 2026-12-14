@@ -39,8 +39,7 @@ from statsmodels.stats.stattools import durbin_watson
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bvarx_svo_core as bvar_m
 
-ROOT = Path("/Users/ademileri/Desktop/database")
-PROJ_DIR = ROOT / "enflasyon ve emekli ücret artışı"
+PROJ_DIR = Path(__file__).resolve().parent.parent
 OUT_DIR = PROJ_DIR / "outputs"
 PLOT_DATA_DIR = OUT_DIR / "plot_data"
 

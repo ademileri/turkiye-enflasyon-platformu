@@ -26,10 +26,9 @@ import pandas as pd
 from scipy.linalg import cho_factor, cho_solve, cholesky_banded, cho_solve_banded, solve_triangular
 from scipy.stats import norm
 
-ROOT = Path("/Users/ademileri/Desktop/database")
-PROJ_DIR = ROOT / "enflasyon ve emekli ücret artışı"
+PROJ_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJ_DIR / "data"
-MVF_PATH = ROOT / "outputgap" / "outputs" / "master_all_methods_output_gap.csv"
+MVF_PATH = DATA_DIR / "master_all_methods_output_gap.csv"
 
 ENDO_COLS = ["OIL", "IMPORT", "BASKET", "OGAP_MVF_GENIS", "WAGE", "ADMPRIC", "ENERGCPI", "FOOD", "BASICGOOD", "SERV", "CORED"]
 ENDO_NAMES = ["OIL", "IMPORT", "BASKET", "OGAP", "WAGE", "ADMPRIC", "ENERGCPI", "FOOD", "BASICGOOD", "SERV", "CORED"]
