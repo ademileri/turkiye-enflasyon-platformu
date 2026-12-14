@@ -714,3 +714,49 @@ def build_simulation_excel(sim_res: dict) -> bytes:
         for sname in wb.sheetnames:
             _style_ws(wb[sname], f"Simülasyon Çıktısı ({tgt}) — {sname}")
     return buf.getvalue()
+
+
+def build_scenario_comparison_excel(
+    scenarios: dict[str, dict],
+    base_name: str,
+    target: str = "CORED",
+) -> bytes:
+    """Seçili birden fazla senaryonun yıllık, QoQ, YoY ve tüm değişken karşılaştırmalarını tek Excel'de üretir."""
+    names = list(scenarios.keys())
+    ann_df = pd.DataFrame({"Yil": scenarios[names[0]]["ann_target"]["Yil"].tolist()})
+    for nm in names:
+        ann_df[f"{nm} (%)"] = scenarios[nm]["ann_target"]["Medyan_pct"].to_numpy(float)
+    if base_name in scenarios:
+        base_vals = scenarios[base_name]["ann_target"]["Medyan_pct"].to_numpy(float)
+        for nm in names:
+            if nm != base_name:
+                ann_df[f"{nm} - {base_name} (yp)"] = ann_df[f"{nm} (%)"].to_numpy(float) - base_vals
+
+    qoq_df = pd.DataFrame({"Donem": scenarios[names[0]]["q_target"]["Donem"].tolist()})
+    for nm in names:
+        qoq_df[f"{nm} (QoQ %)"] = scenarios[nm]["q_target"][f"{target}_Med_pct"].to_numpy(float)
+
+    yoy_base = scenarios[names[0]]["yoy_all"]
+    yoy_t0 = yoy_base[yoy_base["Degisken"] == target][["Donem"]].reset_index(drop=True)
+    for nm in names:
+        yt = scenarios[nm]["yoy_all"]
+        yt = yt[yt["Degisken"] == target][["Donem", "YoY_Med_pct"]].rename(columns={"YoY_Med_pct": f"{nm} (YoY %)"})
+        yoy_t0 = yoy_t0.merge(yt, on="Donem", how="left")
+
+    all_endo_list = []
+    for nm in names:
+        ae = scenarios[nm]["ann_all_endo"].copy()
+        ae.insert(0, "Senaryo", nm)
+        all_endo_list.append(ae)
+    all_endo_comb = pd.concat(all_endo_list, ignore_index=True)
+
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        ann_df.round(2).to_excel(writer, sheet_name="1_Yillik_Karsilastirma", index=False)
+        qoq_df.round(2).to_excel(writer, sheet_name="2_Ceyreklik_QoQ_Kars", index=False)
+        yoy_t0.round(2).to_excel(writer, sheet_name="3_Ceyreksel_YoY_Kars", index=False)
+        all_endo_comb.round(2).to_excel(writer, sheet_name="4_Tum_Degiskenler_Yillik", index=False)
+        wb = writer.book
+        for sname in wb.sheetnames:
+            _style_ws(wb[sname], f"Senaryo Karşılaştırması ({target}) — {sname}")
+    return buf.getvalue()
