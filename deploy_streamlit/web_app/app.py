@@ -468,6 +468,8 @@ def main() -> None:
         }
     if "sim_results" not in st.session_state:
         st.session_state["sim_results"] = {}
+    if "saved_scenarios" not in st.session_state:
+        st.session_state["saved_scenarios"] = {"CORED": {}, "CPI": {}}
 
     # Kurumsal BBVA Başlık Şeridi + Üst Model Seçici (CORED v1 vs CPI v2)
     st.markdown(
@@ -504,10 +506,12 @@ def main() -> None:
     if tgt not in st.session_state["sim_results"]:
         ann0, q0 = get_default_conditions_pct(active_end_q, target=tgt)
         rec0 = engine.reconcile_annual_and_quarterly(q0, ann0, cond_cols)
-        st.session_state["sim_results"][tgt] = engine.run_joint_simulation(
+        base_res = engine.run_joint_simulation(
             cur_st["bvar_post"], cur_st["tvp_post"], cur_st["hist_sub"],
             rec0, index_pension=True, run_tvp=(tgt == "CORED"), target=tgt,
         )
+        st.session_state["sim_results"][tgt] = base_res
+        st.session_state["saved_scenarios"][tgt]["Baz Senaryo"] = base_res
 
     live_an = engine.compute_live_pt_and_fevd(cur_st["bvar_post"], H=12, max_draws=1000, target=tgt)
 
@@ -1101,9 +1105,26 @@ def main() -> None:
             st.caption(f"Modele beslenecek uyumlaştırılmış çeyreklik koşul matrisi (`NaN` hücreler: endojenler serbest tahmin edilir, `PENSION` otomatik 6A {tgt} enflasyonuna endekslenir, `FDEM` tarihsel ortalama +%{hist_fdem_mean_pct:.2f} alır):")
             st.dataframe(reconciled_preview.round(2), use_container_width=True, hide_index=True)
 
-        if st.button(f"{tgt} Simülasyonunu Çalıştır ve 6. Sekmedeki Sonuçları Güncelle", type="primary", use_container_width=True, key=f"btn_sim_{tgt}"):
-            with st.spinner(f"Koşullar uyumlaştırılıyor ve {tgt} BVARX-SVO simülasyonu çalıştırılıyor..."):
-                st.session_state["sim_results"][tgt] = engine.run_joint_simulation(
+        saved_dict = st.session_state["saved_scenarios"][tgt]
+        run_c1, run_c2 = st.columns([1.4, 2.2])
+        default_sc_name = f"Senaryo {len(saved_dict) + 1}"
+        scen_name_in = run_c1.text_input(
+            "Senaryo Adı (Karşılaştırmaya Kaydet):",
+            value=default_sc_name,
+            key=f"sc_name_{tgt}",
+        )
+        with run_c2:
+            st.write("")
+            run_clicked = st.button(
+                f"{tgt} Simülasyonunu Çalıştır & Karşılaştırmaya Kaydet",
+                type="primary",
+                use_container_width=True,
+                key=f"btn_sim_{tgt}",
+            )
+        if run_clicked:
+            clean_nm = scen_name_in.strip() or default_sc_name
+            with st.spinner(f"Koşullar uyumlaştırılıyor ve '{clean_nm}' ({tgt}) simülasyonu çalıştırılıyor..."):
+                new_res = engine.run_joint_simulation(
                     cur_st["bvar_post"],
                     cur_st["tvp_post"],
                     cur_st["hist_sub"],
@@ -1112,7 +1133,11 @@ def main() -> None:
                     run_tvp=run_tvp_opt,
                     target=tgt,
                 )
-            st.success(f"{tgt} simülasyonu başarıyla güncellendi! **6. Simülasyon Sonuçları & Excel** sekmesinden tüm grafik ve tabloları inceleyebilirsiniz.")
+                st.session_state["sim_results"][tgt] = new_res
+                st.session_state["saved_scenarios"][tgt][clean_nm] = new_res
+            st.success(f"**'{clean_nm}'** başarıyla hesaplandı ve kaydedildi! **6. Sekme → D) Senaryo Karşılaştırması** alt sekmesinde tüm senaryoları yan yana kıyaslayabilirsiniz.")
+        if saved_dict:
+            st.caption(f"Kayıtlı {tgt} Senaryoları ({len(saved_dict)}): " + " · ".join(f"**{k}**" for k in saved_dict.keys()))
 
     # =========================================================================
     # SEKME 6: SİMÜLASYON SONUÇLARI, TAHMİN AYRIŞTIRMASI & EXCEL
@@ -1149,10 +1174,11 @@ def main() -> None:
                 key=f"dl_xlsx_{tgt}",
             )
 
-        res_t1, res_t2, res_t3 = st.tabs([
+        res_t1, res_t2, res_t3, res_t4 = st.tabs([
             f"A) {tgt} Enflasyon Patikaları (YoY, QoQ & Yıllık)",
             f"B) {tgt} Tahmin Ayrıştırması (Forecast Decomposition)",
             "C) Diğer 10 Endojen Değişken (BASICGOOD Dahil — YoY, QoQ & Yıllık)",
+            f"D) Senaryo Karşılaştırması ({len(st.session_state['saved_scenarios'][tgt])} Kayıtlı)",
         ])
 
         with res_t1:
@@ -1320,6 +1346,105 @@ def main() -> None:
                 st.dataframe(sr["yoy_piv"].reset_index().round(2), use_container_width=True, hide_index=True)
             with t_c:
                 st.dataframe(sr["qoq_piv"].reset_index().round(2), use_container_width=True, hide_index=True)
+
+        # --- 6D: ÇOKLU SENARYO KARŞILAŞTIRMASI ---
+        with res_t4:
+            sc_map = st.session_state["saved_scenarios"][tgt]
+            sc_names = list(sc_map.keys())
+            if len(sc_names) < 2:
+                st.info("Karşılaştırma yapabilmek için **5. Koşullu Tahmin Kurulumu** sekmesinde farklı bir varsayım girip yeni bir **Senaryo Adı** ile simülasyon çalıştırın (ör. *'Yüksek Kur'* veya *'Sıkı Ücret'*).")
+            ctrl1, ctrl2, ctrl3 = st.columns([2.0, 1.2, 1.1])
+            sel_scens = ctrl1.multiselect(
+                "Karşılaştırılacak Senaryolar:", sc_names, default=sc_names, key=f"cmp_ms_{tgt}"
+            )
+            base_sc = ctrl2.selectbox(
+                "Baz (Referans) Senaryo:", sel_scens if sel_scens else sc_names, index=0, key=f"cmp_base_{tgt}"
+            )
+            with ctrl3:
+                st.write("")
+                if len(sc_names) > 1 and st.button("Baz Hariç Temizle", use_container_width=True, key=f"cmp_clr_{tgt}"):
+                    first_k = sc_names[0]
+                    st.session_state["saved_scenarios"][tgt] = {first_k: sc_map[first_k]}
+                    st.rerun()
+
+            if sel_scens:
+                cmp_dict = {nm: sc_map[nm] for nm in sel_scens}
+                sc_pal = [BBVA_NAVY, BBVA_ORANGE, BBVA_AQUA, BBVA_GREEN, BBVA_PURPLE, BBVA_RED, BBVA_BLUE]
+
+                fig_cyoy = go.Figure()
+                for idx, nm in enumerate(sel_scens):
+                    dy = cmp_dict[nm]["yoy_all"]
+                    dy = dy[dy["Degisken"] == tgt]
+                    fig_cyoy.add_trace(go.Scatter(
+                        x=dy["Donem"], y=dy["YoY_Med_pct"], mode="lines+markers", name=nm,
+                        line=dict(color=sc_pal[idx % len(sc_pal)], width=2.8 if nm == base_sc else 2.4, dash="solid" if nm == base_sc else "dash"),
+                    ))
+                bbva_fig(fig_cyoy, f"Senaryo Karşılaştırması — Çeyreksel Frekansta Yıllık {tgt} (YoY %)", height=390)
+                st.plotly_chart(fig_cyoy, use_container_width=True)
+
+                cc_l, cc_r = st.columns([1.1, 1.0])
+                with cc_l:
+                    fig_cqoq = go.Figure()
+                    for idx, nm in enumerate(sel_scens):
+                        qt = cmp_dict[nm]["q_target"]
+                        fig_cqoq.add_trace(go.Scatter(
+                            x=qt["Donem"], y=qt[f"{tgt}_Med_pct"], mode="lines+markers", name=nm,
+                            line=dict(color=sc_pal[idx % len(sc_pal)], width=2.5 if nm == base_sc else 2.2),
+                        ))
+                    bbva_fig(fig_cqoq, f"Çeyreklik {tgt} Patikaları (QoQ %)", height=360)
+                    st.plotly_chart(fig_cqoq, use_container_width=True)
+
+                with cc_r:
+                    fig_cann = go.Figure()
+                    for idx, nm in enumerate(sel_scens):
+                        at = cmp_dict[nm]["ann_target"]
+                        fig_cann.add_trace(go.Bar(
+                            x=at["Yil"].astype(str), y=at["Medyan_pct"], name=nm,
+                            marker_color=sc_pal[idx % len(sc_pal)],
+                            text=at["Medyan_pct"].map(lambda v: f"{v:.1f}%"), textposition="outside",
+                        ))
+                    bbva_fig(fig_cann, f"Takvim Yılı Bileşik {tgt} Karşılaştırması (%)", height=360)
+                    fig_cann.update_layout(barmode="group")
+                    st.plotly_chart(fig_cann, use_container_width=True)
+
+                ann_cmp = pd.DataFrame({"Yil": cmp_dict[sel_scens[0]]["ann_target"]["Yil"].tolist()})
+                for nm in sel_scens:
+                    ann_cmp[f"{nm} (%)"] = cmp_dict[nm]["ann_target"]["Medyan_pct"].to_numpy(float)
+                base_v = cmp_dict[base_sc]["ann_target"]["Medyan_pct"].to_numpy(float)
+                for nm in sel_scens:
+                    if nm != base_sc:
+                        ann_cmp[f"Fark: {nm} - {base_sc} (yp)"] = ann_cmp[f"{nm} (%)"].to_numpy(float) - base_v
+
+                tbl_h, dl_h = st.columns([2.4, 1.0])
+                tbl_h.markdown(f"#### Yıllık Bileşik {tgt} Senaryo Karşılaştırma ve Baz Fark Tablosu")
+                cmp_xlsx = engine.build_scenario_comparison_excel(cmp_dict, base_sc, target=tgt)
+                dl_h.download_button(
+                    label="Karşılaştırmalı Excel İndir (.xlsx)",
+                    data=cmp_xlsx,
+                    file_name=f"senaryo_karsilastirma_{tgt.lower()}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                    key=f"dl_cmp_{tgt}",
+                )
+                st.dataframe(ann_cmp.round(2), use_container_width=True, hide_index=True)
+
+                other_v = st.selectbox(
+                    "Diğer Endojen Değişkenlerde Senaryo Karşılaştır (YoY %):",
+                    [v for v in endo_names if v != tgt],
+                    index=2,
+                    key=f"cmp_var_{tgt}",
+                )
+                fig_cv = go.Figure()
+                for idx, nm in enumerate(sel_scens):
+                    dv = cmp_dict[nm]["yoy_all"]
+                    dv = dv[dv["Degisken"] == other_v].dropna(subset=["YoY_Med_pct"])
+                    fig_cv.add_trace(go.Scatter(
+                        x=dv["Donem"], y=dv["YoY_Med_pct"], mode="lines+markers", name=nm,
+                        line=dict(color=sc_pal[idx % len(sc_pal)], width=2.4),
+                    ))
+                bbva_fig(fig_cv, f"{other_v} ({engine.VAR_META[other_v][0]}) — Senaryo Karşılaştırması (YoY %)", height=340)
+                st.plotly_chart(fig_cv, use_container_width=True)
 
 
 if __name__ == "__main__":
