@@ -443,7 +443,7 @@ def reconcile_annual_and_quarterly(
             ann_val = arow[col]
             if pd.isna(ann_val):
                 continue
-            q_vals = pd.to_numeric(out.loc[idxs, col], errors="coerce").to_numpy(float)
+            q_vals = pd.to_numeric(out.loc[idxs, col], errors="coerce").to_numpy(dtype=float, copy=True)
             missing = np.isnan(q_vals)
             if not np.any(missing):
                 continue
