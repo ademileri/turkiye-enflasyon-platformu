@@ -546,13 +546,18 @@ def compute_macro_shock_forecast_decomp(
             x_exo[idx_sq1] = (1.0 if ql.endswith("q1") else 0.0) - 0.25
             x_exo[idx_sq2] = (1.0 if ql.endswith("q2") else 0.0) - 0.25
             x_exo[idx_sq3] = (1.0 if ql.endswith("q3") else 0.0) - 0.25
+            is_hike_q = ql.endswith("q1") or ql.endswith("q3")
+            infl_6m = (
+                max(float((1.0 + Y_hist[-1][idx_tgt]) * (1.0 + Y_hist[-2][idx_tgt]) - 1.0), 0.0)
+                if is_hike_q
+                else 0.0
+            )
             if np.isfinite(pens_cond[hh]):
-                x_exo[bvar_m.PENS_EXO_IDX] = float(pens_cond[hh]) - bvar_m.PENSION_EQ_MEAN_R2
-            elif index_pension and (ql.endswith("q1") or ql.endswith("q3")):
-                pens_6m = max(float((1.0 + Y_hist[-1][idx_tgt]) * (1.0 + Y_hist[-2][idx_tgt]) - 1.0), 0.0)
-                x_exo[bvar_m.PENS_EXO_IDX] = pens_6m - bvar_m.PENSION_EQ_MEAN_R2
+                x_exo[bvar_m.PENS_EXO_IDX] = float(pens_cond[hh]) - infl_6m
+            elif index_pension and is_hike_q:
+                x_exo[bvar_m.PENS_EXO_IDX] = 0.0
             else:
-                x_exo[bvar_m.PENS_EXO_IDX] = 0.0 - bvar_m.PENSION_EQ_MEAN_R2
+                x_exo[bvar_m.PENS_EXO_IDX] = 0.0 - infl_6m
             x_exo[bvar_m.PENS_L1_EXO_IDX] = prev_pens_dev
             prev_pens_dev = x_exo[bvar_m.PENS_EXO_IDX]
             x_path[hh] = x_exo

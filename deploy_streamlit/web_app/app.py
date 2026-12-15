@@ -1110,7 +1110,7 @@ def main() -> None:
     with tabs[4]:
         with st.expander(f"Model Tahmin (Fit) Dönemini Değiştir & {tgt} Modelini Yeniden Tahmin Et (Aktif: {cur_st['fit_label']})", expanded=False):
             all_dates = sorted(bundle["hist_sub"]["date"].astype(str).str.upper().tolist())
-            st.caption("Veri seti 2005Q2 – 2026Q4 aralığının tamamını kapsar (2026Q4'te resmi açıklaması beklenen OGAP = -%0.15 ve WAGE = +%7.85 BVAR koşullu nowcast değerleriyle tamamlanmıştır).")
+            st.caption("Veri seti 2005Q2 – 2026Q4 aralığının tamamını kapsar (2026Q4: güncel MVF Geniş İşsizlik OGAP = -%0.79, WAGE = +%5.00, BASICGOOD = +%2.52, CPI = +%5.70, CORED = +%5.60).")
             fc1, fc2, fc3, fc4, fc5 = st.columns([1, 1, 1, 1.3, 1.1])
             start_fit = fc1.selectbox("Fit Başlangıç:", all_dates[:25], index=0, key=f"st_fit_{tgt}")
             end_opts = all_dates[-28:]
