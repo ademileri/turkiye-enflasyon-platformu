@@ -342,7 +342,11 @@ def get_bundle() -> dict:
     return engine.load_static_bundle()
 
 
-def get_default_conditions_pct(last_fit_date: str = "2026Q4", target: str = "CORED") -> tuple[pd.DataFrame, pd.DataFrame]:
+def get_default_conditions_pct(
+    last_fit_date: str = "2026Q4",
+    target: str = "CORED",
+    full_hist_sub: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     qs = engine.build_forecast_quarters(last_fit_date, end_year=2031)
     yrs = sorted(list({int(q[:4]) for q in qs}))
     endo_names = engine.get_endo_names(target)
@@ -370,6 +374,21 @@ def get_default_conditions_pct(last_fit_date: str = "2026Q4", target: str = "COR
         for c in endo_names:
             if c in raw_c.columns:
                 q_init[c] = [raw_c.loc[q, c] if q in raw_c.index else np.nan for q in qs]
+
+    if full_hist_sub is not None and not full_hist_sub.empty:
+        h_idx = full_hist_sub.copy()
+        h_idx["Donem"] = h_idx["date"].astype(str).str.upper()
+        h_idx = h_idx.set_index("Donem")
+        for i, q in enumerate(qs):
+            if q in h_idx.index:
+                row_h = h_idx.loc[q]
+                for c in endo_names:
+                    if c in h_idx.columns and pd.notna(row_h[c]):
+                        q_init.loc[i, c] = round(100.0 * float(row_h[c]), 2)
+                if "d_PENSION_BILL_RAW" in h_idx.columns and pd.notna(row_h["d_PENSION_BILL_RAW"]):
+                    q_init.loc[i, "PENSION"] = round(100.0 * float(row_h["d_PENSION_BILL_RAW"]), 2)
+                if "FDEM" in h_idx.columns and pd.notna(row_h["FDEM"]):
+                    q_init.loc[i, "FDEM"] = round(100.0 * float(row_h["FDEM"]), 2)
     return ann_init, q_init
 
 
@@ -521,9 +540,9 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    # İlk açılışta aktif hedef için baz simülasyonu hazır yükle
-    if tgt not in st.session_state["sim_results"]:
-        ann0, q0 = get_default_conditions_pct(active_end_q, target=tgt)
+    # İlk açılışta (veya yeni ayrıştırma alanları eklenmişse) aktif hedef için baz simülasyonu hazır yükle
+    if tgt not in st.session_state["sim_results"] or "pure_decomp_qoq" not in st.session_state["sim_results"][tgt]:
+        ann0, q0 = get_default_conditions_pct(active_end_q, target=tgt, full_hist_sub=bundle["hist_sub"])
         rec0 = engine.reconcile_annual_and_quarterly(q0, ann0, cond_cols)
         base_res = engine.run_joint_simulation(
             cur_st["bvar_post"], cur_st["tvp_post"], cur_st["hist_sub"],
@@ -1053,7 +1072,7 @@ def main() -> None:
                         "fit_label": refit_out["label"],
                     }
                     new_end = str(refit_out["hist_sub"]["date"].iloc[-1]).upper()
-                    a_n, q_n = get_default_conditions_pct(new_end, target=tgt)
+                    a_n, q_n = get_default_conditions_pct(new_end, target=tgt, full_hist_sub=bundle["hist_sub"])
                     r_n = engine.reconcile_annual_and_quarterly(q_n, a_n, cond_cols)
                     st.session_state["sim_results"][tgt] = engine.run_joint_simulation(
                         refit_out["bvar_post"], refit_out["tvp_post"], refit_out["hist_sub"],
@@ -1070,7 +1089,7 @@ def main() -> None:
                     "tvp_hd": None if tgt == "CPI" else bundle["tvp_hd"],
                     "fit_label": default_labels[tgt],
                 }
-                a_0, q_0 = get_default_conditions_pct(default_end, target=tgt)
+                a_0, q_0 = get_default_conditions_pct(default_end, target=tgt, full_hist_sub=bundle["hist_sub"])
                 r_0 = engine.reconcile_annual_and_quarterly(q_0, a_0, cond_cols)
                 st.session_state["sim_results"][tgt] = engine.run_joint_simulation(
                     st.session_state["model_states"][tgt]["bvar_post"],
@@ -1100,7 +1119,7 @@ def main() -> None:
         preset_mode = sc4.selectbox("Koşul Şablonu:", [f"Baz Koşullu Senaryo ({fc_start_q}–2031Q4)", "Saf Koşulsuz (Unconditional)"], key=f"preset_{tgt}")
         st.markdown("</div>", unsafe_allow_html=True)
 
-        ann_init, q_init = get_default_conditions_pct(active_end_q, target=tgt)
+        ann_init, q_init = get_default_conditions_pct(active_end_q, target=tgt, full_hist_sub=bundle["hist_sub"])
         if "Koşulsuz" in preset_mode:
             for c in cond_cols:
                 ann_init[c] = np.nan

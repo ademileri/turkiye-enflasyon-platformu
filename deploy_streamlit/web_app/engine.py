@@ -896,7 +896,11 @@ def build_simulation_excel(sim_res: dict) -> bytes:
         sim_res["ann_all_endo"].round(2).to_excel(writer, sheet_name="3_Tum_Degiskenler_Yillik", index=False)
         sim_res["qoq_piv"].reset_index().round(2).to_excel(writer, sheet_name="4_Tum_Degiskenler_QoQ", index=False)
         sim_res["yoy_piv"].reset_index().round(2).to_excel(writer, sheet_name="5_Tum_Degiskenler_YoY", index=False)
-        sim_res["bvar_decomp"].round(2).to_excel(writer, sheet_name="6_BVAR_Tahmin_Ayristirma", index=False)
+        sim_res["bvar_decomp"].round(2).to_excel(writer, sheet_name="6_BVAR_Sepet_Ayristirma", index=False)
+        if sim_res.get("macro_decomp_yoy") is not None and not sim_res["macro_decomp_yoy"].empty:
+            sim_res["macro_decomp_yoy"].round(2).to_excel(writer, sheet_name="6B_Makro_Ayristirma_YoY", index=False)
+        if sim_res.get("macro_decomp_qoq") is not None and not sim_res["macro_decomp_qoq"].empty:
+            sim_res["macro_decomp_qoq"].round(2).to_excel(writer, sheet_name="6C_Makro_Ayristirma_QoQ", index=False)
         if sim_res["tvp_decomp"] is not None:
             sim_res["tvp_decomp"].round(2).to_excel(writer, sheet_name="7_TVP_Tahmin_Ayristirma", index=False)
         sim_res["cond_used_pct"].round(2).to_excel(writer, sheet_name="8_Kullanilan_Kosullar", index=False)
