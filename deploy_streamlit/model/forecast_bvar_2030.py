@@ -161,18 +161,23 @@ def simulate_bvar_conditional_2030(
             x_exo[idx_sq2] = (1.0 if q_low.endswith("q2") else 0.0) - 0.25
             x_exo[idx_sq3] = (1.0 if q_low.endswith("q3") else 0.0) - 0.25
 
+            is_hike_q = q_low.endswith("q1") or q_low.endswith("q3")
+            infl_6m = (
+                max(float((1.0 + Y_hist[-1][idx_cored]) * (1.0 + Y_hist[-2][idx_cored]) - 1.0), 0.0)
+                if is_hike_q
+                else 0.0
+            )
             if np.isfinite(pens_cond[hh]):
-                # Kullanıcı bu çeyrek için açık PENSION koşulu verdi
+                # Kullanıcı açık nominal PENSION koşulu verdi -> 6A enflasyon üstü saf reel fark (Excess6M)
                 p_val = float(pens_cond[hh])
-                x_exo[idx_pens] = p_val - m.PENSION_EQ_MEAN_R2
+                x_exo[idx_pens] = p_val - infl_6m
                 PENS_sim[r, hh] = p_val
-            elif index_pension and (q_low.endswith("q1") or q_low.endswith("q3")):
-                # Kullanıcı koşul vermediyse: Q1 ve Q3'te modelin ima ettiği geriye dönük 6 aylık bileşik enflasyon
-                pens_6m = max(float((1.0 + Y_hist[-1][idx_cored]) * (1.0 + Y_hist[-2][idx_cored]) - 1.0), 0.0)
-                x_exo[idx_pens] = pens_6m - m.PENSION_EQ_MEAN_R2
-                PENS_sim[r, hh] = pens_6m
+            elif index_pension and is_hike_q:
+                # Yasal 6A enflasyon endekslemesi => Excess6M = 0.0
+                x_exo[idx_pens] = 0.0
+                PENS_sim[r, hh] = infl_6m
             else:
-                x_exo[idx_pens] = 0.0 - m.PENSION_EQ_MEAN_R2
+                x_exo[idx_pens] = 0.0 - infl_6m
                 PENS_sim[r, hh] = 0.0
 
             x_exo[idx_pens_l1] = prev_pens_dev

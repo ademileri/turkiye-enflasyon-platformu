@@ -140,8 +140,8 @@ def get_exo_mask() -> np.ndarray:
 
 # 2026Q4 henüz resmi açıklanmayan 2 seri için BVAR koşullu nowcast tamamlaması
 # (2026Q4'ün açıklanan 8 gerçekleşmesi: OIL, IMPORT, BASKET, ADMPRIC, ENERGCPI, FOOD, SERV, CORED=%5.60 üzerine koşullu)
-NOWCAST_2026Q4_OGAP = -0.00149
-NOWCAST_2026Q4_WAGE = 0.07848
+NOWCAST_2026Q4_OGAP = -0.007876
+NOWCAST_2026Q4_WAGE = 0.05000
 RETIREE_TREND_QTR_2026 = 0.005  # 2025 çeyreklik emekli sayısı artış trendi (~%0.50/çeyrek)
 
 
@@ -199,11 +199,19 @@ def load_final_dataset(end_date: str | None = None) -> tuple[pd.DataFrame, np.nd
     Y = sub[ENDO_COLS].to_numpy(float)
     X_exo = sub[EXO_NAMES].to_numpy(float)
     is_r2 = (sub["date"] >= BREAK_QUARTER).to_numpy(float)
-    # Villani uzun dönem dengesi (OGAP=0 vb.) için FDEM ve PENSION dengeden sapma olarak girer
     X_exo[:, EXO_NAMES.index("FDEM")] -= FDEM_EQ_MEAN
-    pens_dev = X_exo[:, PENS_EXO_IDX] - np.where(is_r2 > 0.5, PENSION_EQ_MEAN_R2, PENSION_EQ_MEAN_R1)
-    X_exo[:, PENS_EXO_IDX] = pens_dev
-    X_exo[:, PENS_L1_EXO_IDX] = np.r_[pens_dev[0], pens_dev[:-1]]
+    nom_p = sub["d_PENSION_BILL_RAW"].to_numpy(float)
+    cpi_s = sub["CPI"].to_numpy(float) if "CPI" in sub.columns else sub["CORED"].to_numpy(float)
+    dt_u = sub["date"].astype(str).str.upper().tolist()
+    pens_ex6 = np.zeros(len(sub), dtype=float)
+    for i_p, q_p in enumerate(dt_u):
+        if i_p >= 2 and (q_p.endswith("Q1") or q_p.endswith("Q3")):
+            cpi6 = (1.0 + cpi_s[i_p - 1]) * (1.0 + cpi_s[i_p - 2]) - 1.0
+            pens_ex6[i_p] = nom_p[i_p] - cpi6
+        else:
+            pens_ex6[i_p] = nom_p[i_p]
+    X_exo[:, PENS_EXO_IDX] = pens_ex6
+    X_exo[:, PENS_L1_EXO_IDX] = np.r_[0.0, pens_ex6[:-1]]
     D_reg = np.column_stack([1.0 - is_r2, is_r2])
     return sub, Y, X_exo, D_reg
 

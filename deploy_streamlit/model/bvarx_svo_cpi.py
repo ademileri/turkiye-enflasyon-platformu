@@ -486,16 +486,21 @@ def simulate_bvar_cpi_conditional(
             x_exo[idx_sq2] = (1.0 if q_low.endswith("q2") else 0.0) - 0.25
             x_exo[idx_sq3] = (1.0 if q_low.endswith("q3") else 0.0) - 0.25
 
+            is_hike_q = q_low.endswith("q1") or q_low.endswith("q3")
+            infl_6m = (
+                max(float((1.0 + Y_hist[-1][IDX_CPI]) * (1.0 + Y_hist[-2][IDX_CPI]) - 1.0), 0.0)
+                if is_hike_q
+                else 0.0
+            )
             if np.isfinite(pens_cond[hh]):
                 p_val = float(pens_cond[hh])
-                x_exo[PENS_EXO_IDX] = p_val - core.PENSION_EQ_MEAN_R2
+                x_exo[PENS_EXO_IDX] = p_val - infl_6m
                 PENS_sim[r, hh] = p_val
-            elif index_pension and (q_low.endswith("q1") or q_low.endswith("q3")):
-                pens_6m = max(float((1.0 + Y_hist[-1][IDX_CPI]) * (1.0 + Y_hist[-2][IDX_CPI]) - 1.0), 0.0)
-                x_exo[PENS_EXO_IDX] = pens_6m - core.PENSION_EQ_MEAN_R2
-                PENS_sim[r, hh] = pens_6m
+            elif index_pension and is_hike_q:
+                x_exo[PENS_EXO_IDX] = 0.0
+                PENS_sim[r, hh] = infl_6m
             else:
-                x_exo[PENS_EXO_IDX] = 0.0 - core.PENSION_EQ_MEAN_R2
+                x_exo[PENS_EXO_IDX] = 0.0 - infl_6m
                 PENS_sim[r, hh] = 0.0
 
             x_exo[PENS_L1_EXO_IDX] = prev_pens_dev
