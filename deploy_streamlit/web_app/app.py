@@ -375,6 +375,8 @@ def get_default_conditions_pct(
             if c in raw_c.columns:
                 q_init[c] = [raw_c.loc[q, c] if q in raw_c.index else np.nan for q in qs]
 
+    # Fit bitişinden sonra gerçekleşmiş dönemler (örn. 2025Q1-2026Q4) varsa data.xlsx gerçekleşmeleriyle otomatik doldur
+    # (Hedef değişken CORED/CPI dahil tüm gerçekleşmeler dolar; kullanıcı isterse istediği hücreyi silebilir/değiştirebilir)
     if full_hist_sub is not None and not full_hist_sub.empty:
         h_idx = full_hist_sub.copy()
         h_idx["Donem"] = h_idx["date"].astype(str).str.upper()
@@ -493,14 +495,18 @@ def main() -> None:
                 "hist_sub": bundle["hist_sub"],
                 "bvar_shd": bundle["bvar_struct_hd"],
                 "tvp_hd": bundle["tvp_hd"],
+                "tvp_paths": bundle["tvp_coef_paths"],
+                "tvp_pt": bundle["tvp_pt"],
                 "fit_label": default_labels["CORED"],
             },
             "CPI": {
                 "bvar_post": bundle["cpi_post"],
-                "tvp_post": None,
+                "tvp_post": bundle.get("tvp_cpi_post"),
                 "hist_sub": bundle["hist_sub"],
                 "bvar_shd": bundle["cpi_struct_hd"],
-                "tvp_hd": None,
+                "tvp_hd": bundle.get("tvp_cpi_hd"),
+                "tvp_paths": bundle.get("tvp_cpi_coef_paths"),
+                "tvp_pt": bundle.get("tvp_cpi_pt"),
                 "fit_label": default_labels["CPI"],
             },
         }
@@ -514,7 +520,7 @@ def main() -> None:
         """
         <div class="bbva-header">
           <h1>Türkiye Enflasyon &amp; Makro Senaryo Analiz Platformu</h1>
-          <p>Model #1A: Çekirdek Enflasyon BVARX-SVO (CORED — v1) &nbsp;|&nbsp; Model #1B: Manşet Enflasyon BVARX-SVO (CPI — v2) &nbsp;|&nbsp; Model #2: Ortho3 TVP-Phillips Eğrisi</p>
+          <p>Model #1A: Çekirdek Enflasyon BVARX-SVO (CORED — v1) &nbsp;|&nbsp; Model #1B: Manşet Enflasyon BVARX-SVO (CPI — v2) &nbsp;|&nbsp; Model #2: Kara &amp; Sarıkaya (2021) Tam-18 Kalman TVP-Phillips (CORED &amp; CPI)</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -546,7 +552,7 @@ def main() -> None:
         rec0 = engine.reconcile_annual_and_quarterly(q0, ann0, cond_cols)
         base_res = engine.run_joint_simulation(
             cur_st["bvar_post"], cur_st["tvp_post"], cur_st["hist_sub"],
-            rec0, index_pension=True, run_tvp=(tgt == "CORED"), target=tgt,
+            rec0, index_pension=True, run_tvp=(cur_st["tvp_post"] is not None), target=tgt,
         )
         st.session_state["sim_results"][tgt] = base_res
         st.session_state["saved_scenarios"][tgt]["Baz Senaryo"] = base_res
@@ -570,26 +576,28 @@ def main() -> None:
             ev = bundle["eval_25_26"]
             rmse_b8 = float(np.sqrt(np.mean(ev["BVAR_Hata_yp"] ** 2)))
             rmse_t8 = float(np.sqrt(np.mean(ev["TVP_Hata_yp"] ** 2)))
-            rmse_b26 = float(np.sqrt(np.mean(ev["BVAR_Hata_yp"].iloc[4:] ** 2)))
+            rmse_t26 = float(np.sqrt(np.mean(ev["TVP_Hata_yp"].iloc[4:] ** 2)))
             tvp_in = bundle["tvp_json"]["in_sample"]
             bvar_full = bundle["bvar_json"]["full_sample"]
 
             k1, k2, k3, k4 = st.columns(4)
             render_kpi(k1, "CORED (v1) Durağanlık", f"%{100*bvar_full['stable_rate']:.1f}", f"p=2, λ₁=0.3162 ({bvar_full['n_used']} çekim)")
-            render_kpi(k2, "Ortho3 TVP-Phillips R²", f"{tvp_in['in_r2']:.4f}", f"Örneklem-İçi RMSE: {tvp_in['in_rmse_yp']:.2f} yp")
-            render_kpi(k3, "2025–2026 (8Ç) CORED OOS", f"{rmse_b8:.2f} yp", f"2026 (4Ç) RMSE: {rmse_b26:.2f} yp")
-            render_kpi(k4, "2025–2026 (8Ç) TVP OOS", f"{rmse_t8:.2f} yp", "Sıfır veri sızıntılı (<=2024Q4 Fit)")
+            render_kpi(k2, "Tam-18 Kalman TVP R²", f"{tvp_in['in_r2']:.4f}", f"Örneklem-İçi RMSE: {tvp_in['in_rmse_yp']:.2f} yp")
+            render_kpi(k3, "2025–2026 (8Ç) BVAR OOS", f"{rmse_b8:.2f} yp", "Sıfır veri sızıntılı (<=2024Q4 Fit)")
+            render_kpi(k4, "2025–2026 (8Ç) TVP OOS", f"{rmse_t8:.2f} yp", f"2026 (4Ç) TVP RMSE: {rmse_t26:.2f} yp")
         else:
             cpi_j = bundle["cpi_json"]
             cpi_full = cpi_j["full_sample"]
             cpi_oos = cpi_j["oos_2025_2026"]
-            cpi_r2 = float(live_an["villani_df"].loc[live_an["villani_df"]["Kod"] == "CPI", "R2 Denge (2021Q4+, %)"].iloc[0])
+            tvp_c_j = bundle.get("tvp_cpi_json") or {}
+            tvp_c_in = tvp_c_j.get("in_sample", {"in_r2": 0.9965, "in_rmse_yp": 0.27})
+            tvp_c_oos = tvp_c_j.get("oos_2025_2026", {"tvp_rmse_8q_yp": 0.64, "tvp_rmse_2026_yp": 0.68})
 
             k1, k2, k3, k4 = st.columns(4)
             render_kpi(k1, "CPI (v2) Durağanlık", f"%{100*cpi_full['stable_rate']:.1f}", f"p=2, λ₁=0.3162 ({cpi_full['n_used']} çekim)")
-            render_kpi(k2, "Villani R2 CPI Dengesi", f"%{cpi_r2:.2f}/Ç", "Hedef: %4.00 – %4.50 (2021Q4+)")
-            render_kpi(k3, "2025–2026 (8Ç) Koşullu RMSE", f"{cpi_oos['rmse_8q']:.2f} yp", f"2025: {cpi_oos['rmse_25']:.2f} | 2026: {cpi_oos['rmse_26']:.2f} yp")
-            render_kpi(k4, "2025–2026 (8Ç) Koşulsuz RMSE", f"{cpi_oos['rmse_u8']:.2f} yp", "Sıfır veri sızıntılı (<=2024Q4 Fit)")
+            render_kpi(k2, "Tam-18 TVP (CPI) R²", f"{tvp_c_in['in_r2']:.4f}", f"Örneklem-İçi RMSE: {tvp_c_in['in_rmse_yp']:.2f} yp")
+            render_kpi(k3, "2025–2026 (8Ç) BVAR CPI OOS", f"{cpi_oos['rmse_8q']:.2f} yp", f"2025: {cpi_oos['rmse_25']:.2f} | 2026: {cpi_oos['rmse_26']:.2f} yp")
+            render_kpi(k4, "2025–2026 (8Ç) TVP CPI OOS", f"{tvp_c_oos['tvp_rmse_8q_yp']:.2f} yp", f"2026 (4Ç) TVP RMSE: {tvp_c_oos['tvp_rmse_2026_yp']:.2f} yp")
 
         sub1, sub2, sub3, sub4 = st.tabs([
             "Metodoloji & Değişken Dengeleri",
@@ -632,10 +640,10 @@ def main() -> None:
                 st.markdown(
                     """
                     <div class="bbva-card">
-                      <h4 style="margin-top:0;">Model #2: Ortho3 TVP-Phillips</h4>
+                      <h4 style="margin-top:0;">Model #2: Kara &amp; Sarıkaya (2021) Tam-18 TVP-Phillips</h4>
                       <p style="font-size:0.86rem; line-height:1.5;">
-                        <b>Aşama 1 (FWL):</b> <code>ENERGCPI</code>, <code>FOOD</code>, <code>SERV</code> saf arz/tarife şoklarına (<code>u_E, u_F, u_S</code>) ayrıştırılır.<br>
-                        <b>Aşama 2 (Seçici TVP-SV):</b> <code>CORED</code> için <code>CONST, CORED_L1, OGAP_L1, BASKET, WAGE, PENSION</code> zamanla değişir (Carter–Kohn FFBS).
+                        <b>Hem CORED hem CPI (Test-2):</b> <code>BASKET (t..t-4)</code>, <code>Petrol-Dışı İthalat (t, t-1)</code>, <code>WAGE (4Ç MA)</code>, <code>OGAP</code>, <code>OIL (t, t-1)</code>, <code>ADMPRIC</code>, <code>Emekli (Excess6M)</code>.<br>
+                        <b>Saf Arz Şokları (gecikmesiz):</b> <code>Saf Enerji</code> (OIL+Kur arınd.), <code>u_SERV</code>, <code>u_FOOD</code> — 18 iktisadi parametrenin tamamı Kalman Filtresi ile zamanla değişir.
                       </p>
                     </div>
                     """,
@@ -645,117 +653,83 @@ def main() -> None:
             st.dataframe(live_an["villani_df"], use_container_width=True, hide_index=True)
 
         with sub2:
-            if tgt == "CORED":
-                ev = bundle["eval_25_26"]
-                rmse_b8 = float(np.sqrt(np.mean(ev["BVAR_Hata_yp"] ** 2)))
-                rmse_t8 = float(np.sqrt(np.mean(ev["TVP_Hata_yp"] ** 2)))
-                col_g1, col_g2 = st.columns([1.25, 1.0])
-                with col_g1:
-                    fig_ev = go.Figure()
-                    fig_ev.add_trace(go.Scatter(
-                        x=list(ev["Donem"]) + list(ev["Donem"])[::-1],
-                        y=list(ev["TVP_P84_pct"]) + list(ev["TVP_P16_pct"])[::-1],
-                        fill="toself", fillcolor="rgba(91,190,255,0.22)", line=dict(width=0), name="Ortho3 TVP %68 Bant",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev["Donem"], y=ev["BVAR_Med_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_ORANGE, width=2.4, dash="dash"), name=f"BVARX-SVO (RMSE {rmse_b8:.2f})",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev["Donem"], y=ev["TVP_Med_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_BLUE, width=2.5), name=f"Ortho3 TVP-Phillips (RMSE {rmse_t8:.2f})",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev["Donem"], y=ev["Gercek_CORED_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_NAVY, width=3.0), name="Gerçekleşen CORED",
-                    ))
-                    bbva_fig(fig_ev, "2025Q1–2026Q4 CORED Out-of-Sample Tahmin Karşılaştırması (<=2024Q4 Fit)", height=390)
-                    st.plotly_chart(fig_ev, use_container_width=True)
+            ev = bundle["eval_cpi_25_26"] if (tgt == "CPI" and bundle.get("eval_cpi_25_26") is not None) else bundle["eval_25_26"]
+            rmse_b8 = float(np.sqrt(np.mean(ev["BVAR_Hata_yp"] ** 2)))
+            rmse_t8 = float(np.sqrt(np.mean(ev["TVP_Hata_yp"] ** 2)))
+            col_g1, col_g2 = st.columns([1.25, 1.0])
+            with col_g1:
+                fig_ev = go.Figure()
+                fig_ev.add_trace(go.Scatter(
+                    x=list(ev["Donem"]) + list(ev["Donem"])[::-1],
+                    y=list(ev["TVP_P84_pct"]) + list(ev["TVP_P16_pct"])[::-1],
+                    fill="toself", fillcolor="rgba(91,190,255,0.22)", line=dict(width=0), name="Tam-18 TVP %68 Bant",
+                ))
+                fig_ev.add_trace(go.Scatter(
+                    x=ev["Donem"], y=ev["BVAR_Tahmin_pct"], mode="lines+markers",
+                    line=dict(color=BBVA_ORANGE, width=2.4, dash="dash"), name=f"BVARX-SVO {tgt} (RMSE {rmse_b8:.2f})",
+                ))
+                fig_ev.add_trace(go.Scatter(
+                    x=ev["Donem"], y=ev["TVP_Tahmin_pct"], mode="lines+markers",
+                    line=dict(color=BBVA_BLUE, width=2.5), name=f"Tam-18 Kalman TVP {tgt} (RMSE {rmse_t8:.2f})",
+                ))
+                fig_ev.add_trace(go.Scatter(
+                    x=ev["Donem"], y=ev["Gercek_pct"], mode="lines+markers",
+                    line=dict(color=BBVA_NAVY, width=3.0), name=f"Gerçekleşen {tgt}",
+                ))
+                bbva_fig(fig_ev, f"2025Q1–2026Q4 {tgt} Out-of-Sample: BVARX-SVO vs Tam-18 Kalman TVP (<=2024Q4 Fit)", height=390)
+                st.plotly_chart(fig_ev, use_container_width=True)
 
-                with col_g2:
-                    fig_err = go.Figure()
-                    fig_err.add_trace(go.Bar(x=ev["Donem"], y=ev["BVAR_Hata_yp"], name="BVARX-SVO Hatası (yp)", marker_color=BBVA_ORANGE))
-                    fig_err.add_trace(go.Bar(x=ev["Donem"], y=ev["TVP_Hata_yp"], name="Ortho3 TVP Hatası (yp)", marker_color=BBVA_BLUE))
-                    bbva_fig(fig_err, "Çeyreklik CORED Tahmin Hataları (Gerçek - Tahmin, yp)", height=390, ytitle="yp")
-                    fig_err.update_layout(barmode="group")
-                    st.plotly_chart(fig_err, use_container_width=True)
+            with col_g2:
+                fig_err = go.Figure()
+                fig_err.add_trace(go.Bar(x=ev["Donem"], y=ev["BVAR_Hata_yp"], name="BVARX-SVO Hatası (yp)", marker_color=BBVA_ORANGE))
+                fig_err.add_trace(go.Bar(x=ev["Donem"], y=ev["TVP_Hata_yp"], name="Tam-18 TVP Hatası (yp)", marker_color=BBVA_BLUE))
+                bbva_fig(fig_err, f"Çeyreklik {tgt} Tahmin Hataları (Gerçek - Tahmin, yp)", height=390, ytitle="yp")
+                fig_err.update_layout(barmode="group")
+                st.plotly_chart(fig_err, use_container_width=True)
 
-                st.markdown("#### 2025–2026 (8 Çeyrek) CORED Sayısal Doğrulama Tablosu")
-                st.dataframe(ev.round(2), use_container_width=True, hide_index=True)
-            else:
-                ev_c = bundle["cpi_oos_25_26"]
-                r_c8 = float(np.sqrt(np.mean(ev_c["BVAR_CPI_Hata_yp"] ** 2)))
-                r_u8 = float(np.sqrt(np.mean(ev_c["BVAR_CPI_Kosulsuz_Hata_yp"] ** 2)))
-                col_g1, col_g2 = st.columns([1.25, 1.0])
-                with col_g1:
-                    fig_ev = go.Figure()
-                    fig_ev.add_trace(go.Scatter(
-                        x=list(ev_c["Donem"]) + list(ev_c["Donem"])[::-1],
-                        y=list(ev_c["BVAR_CPI_P84_pct"]) + list(ev_c["BVAR_CPI_P16_pct"])[::-1],
-                        fill="toself", fillcolor="rgba(45,204,205,0.22)", line=dict(width=0), name="Koşullu %68 Bant",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev_c["Donem"], y=ev_c["BVAR_CPI_Kosulsuz_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_ORANGE, width=2.2, dash="dot"), name=f"Koşulsuz CPI (RMSE {r_u8:.2f})",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev_c["Donem"], y=ev_c["BVAR_CPI_Med_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_BLUE, width=2.6, dash="dash"), name=f"Koşullu CPI (RMSE {r_c8:.2f})",
-                    ))
-                    fig_ev.add_trace(go.Scatter(
-                        x=ev_c["Donem"], y=ev_c["Gercek_CPI_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_NAVY, width=3.0), name="Gerçekleşen Manşet CPI",
-                    ))
-                    bbva_fig(fig_ev, "2025Q1–2026Q4 Manşet CPI Out-of-Sample Performansı (<=2024Q4 Fit)", height=390)
-                    st.plotly_chart(fig_ev, use_container_width=True)
-
-                with col_g2:
-                    fig_err = go.Figure()
-                    fig_err.add_trace(go.Bar(x=ev_c["Donem"], y=ev_c["BVAR_CPI_Hata_yp"], name="Koşullu Hata (yp)", marker_color=BBVA_BLUE))
-                    fig_err.add_trace(go.Bar(x=ev_c["Donem"], y=ev_c["BVAR_CPI_Kosulsuz_Hata_yp"], name="Koşulsuz Hata (yp)", marker_color=BBVA_ORANGE))
-                    bbva_fig(fig_err, "Çeyreklik CPI Tahmin Hataları (Gerçek - Tahmin, yp)", height=390, ytitle="yp")
-                    fig_err.update_layout(barmode="group")
-                    st.plotly_chart(fig_err, use_container_width=True)
-
-                st.markdown("#### 2025–2026 (8 Çeyrek) Manşet CPI Sayısal Doğrulama Tablosu")
-                st.dataframe(ev_c.round(2), use_container_width=True, hide_index=True)
+            st.markdown(f"#### 2025–2026 (8 Çeyrek) {tgt} Sayısal Doğrulama Tablosu (BVARX-SVO vs Tam-18 Kalman TVP)")
+            st.dataframe(ev.round(2), use_container_width=True, hide_index=True)
 
         with sub3:
-            cp = bundle["tvp_coef_paths"]
+            cp = cur_st.get("tvp_paths")
+            if cp is None:
+                cp = bundle["tvp_cpi_coef_paths"] if tgt == "CPI" else bundle["tvp_coef_paths"]
             fig_cp = make_subplots(
-                rows=2, cols=3,
+                rows=4, cols=3,
                 subplot_titles=(
-                    "Kur Geçişkenliği (BASKET_t, %)", "Ücret Geçişkenliği (WAGE_t, %)", "Çıktı Açığı Eğimi (OGAP_{t-1}, %)",
-                    "Emekli Ödemeleri (PENSION, %)", "Enflasyon Ataleti (CORED_{t-1}, %)", "Stokastik Oynaklık (σ_t, yp)",
+                    f"1. Enflasyon Ataleti ({tgt}_t-1, %)", "2. Toplam Kur (BASKET t..t-4, Uzun %)", "3. Eşanlı Kur (BASKET_t, %)",
+                    "4. Petrol-Dışı İthalat (Uzun %)", "5. Ücret (WAGE 4Ç MA, Uzun %)", "6. Çıktı Açığı (4Ç Kalıcı Uzun %)",
+                    "7. Petrol (OIL t, t-1, Uzun %)", "8. Yönetilen Fiyatlar (ADMPRIC, Uzun %)", "9. Emekli (Excess6M, Uzun %)",
+                    "10. Saf Hizmet Şoku (u_SERV_t, %)", "11. Saf Gıda Şoku (u_FOOD_t, %)", "12. Saf Enerji Şoku (u_ENERG_t, %)",
                 ),
-                vertical_spacing=0.14, horizontal_spacing=0.06,
+                vertical_spacing=0.09, horizontal_spacing=0.06,
             )
             panels_cp = [
-                ("BASKET", 100.0, BBVA_NAVY), ("WAGE", 100.0, BBVA_BLUE), ("OGAP_L1", 100.0, BBVA_GREEN),
-                ("d_PENSION_BILL_RAW", 100.0, BBVA_ORANGE), ("CORED_L1", 100.0, BBVA_PURPLE), ("SV_Sigma_yp", 1.0, BBVA_RED),
+                ("Atalet_pct", "Atalet_SE", BBVA_NAVY), ("Kur_LR_pct", "Kur_LR_SE", BBVA_BLUE), ("Kur_t_pct", "Kur_t_SE", BBVA_ORANGE),
+                ("Import_LR_pct", "Import_LR_SE", BBVA_AQUA), ("Wage_LR_pct", "Wage_LR_SE", BBVA_BLUE), ("OGAP_4Q_pct", "OGAP_4Q_SE", BBVA_GREEN),
+                ("OIL_LR_pct", "OIL_LR_SE", BBVA_RED), ("ADM_LR_pct", "ADM_LR_SE", BBVA_PURPLE), ("PENSION_LR_pct", "PENSION_LR_SE", "#D4AC0D"),
+                ("u_SERV_pct", "u_SERV_SE", "#1ABC9C"), ("u_FOOD_pct", "u_FOOD_SE", "#27AE60"), ("u_ENERG_pct", "u_ENERG_SE", "#E67E22"),
             ]
-            for idx, (col_b, mult, clr) in enumerate(panels_cp):
+            for idx, (col_v, col_se, clr) in enumerate(panels_cp):
                 r_i, c_i = idx // 3 + 1, idx % 3 + 1
-                med = cp[f"{col_b}_Med"] * mult
-                lo = cp[f"{col_b}_P16"] * mult
-                hi = cp[f"{col_b}_P84"] * mult
+                med = cp[col_v]
+                lo = med - cp[col_se]
+                hi = med + cp[col_se]
                 fig_cp.add_trace(go.Scatter(
                     x=list(cp["Donem"]) + list(cp["Donem"])[::-1], y=list(hi) + list(lo)[::-1],
-                    fill="toself", fillcolor="rgba(91,190,255,0.20)", line=dict(width=0), showlegend=False,
+                    fill="toself", fillcolor="rgba(91,190,255,0.18)", line=dict(width=0), showlegend=False,
                 ), row=r_i, col=c_i)
                 fig_cp.add_trace(go.Scatter(
-                    x=cp["Donem"], y=med, mode="lines", line=dict(color=clr, width=2.3), showlegend=False,
+                    x=cp["Donem"], y=med, mode="lines", line=dict(color=clr, width=2.2), showlegend=False,
                 ), row=r_i, col=c_i)
-            bbva_fig(fig_cp, f"Ortho3 TVP-Phillips: Zamanla Değişen Katsayı Yolları ve Stokastik Oynaklık ({cp['Donem'].iloc[0]}–{cp['Donem'].iloc[-1]})", height=560, ytitle="")
+            bbva_fig(fig_cp, f"Kara & Sarıkaya (2021) Tam-18 Kalman TVP-Phillips ({tgt}): Tüm 12 Kanalın Zamanla Değişimi ({cp['Donem'].iloc[0]}–{cp['Donem'].iloc[-1]}, ±1 SH)", height=920, ytitle="")
             st.plotly_chart(fig_cp, use_container_width=True)
 
-            s1_models = bundle["stage1_json"]["models"]
-            regs = bundle["stage1_json"]["regressors_order"]
-            s1_tbl = pd.DataFrame({"Açıklayıcı Değişken": regs})
-            for s1_tgt in ["ENERGCPI", "FOOD", "SERV"]:
-                s1_tbl[f"{s1_tgt} Katsayısı (R²={s1_models[s1_tgt]['r2']:.3f})"] = [s1_models[s1_tgt]["coefficients"][r] for r in regs]
-            st.markdown("#### Kayıtlı Aşama 1 Ortogonalizasyon Modelleri (Pipeline Katsayı Tablosu)")
-            st.dataframe(s1_tbl.round(4), use_container_width=True, hide_index=True)
+            tvp_pt_tbl = cur_st.get("tvp_pt")
+            if tvp_pt_tbl is None:
+                tvp_pt_tbl = bundle["tvp_cpi_pt"] if tgt == "CPI" else bundle["tvp_pt"]
+            st.markdown(f"#### {tgt} — Tam-18 Kalman TVP-Phillips: Son Çeyrek Kısa & Uzun Dönem Geçişkenlik Tablosu")
+            st.dataframe(tvp_pt_tbl.round(2), use_container_width=True, hide_index=True)
 
         with sub4:
             pdf = bundle.get("pension_df")
@@ -829,48 +803,24 @@ def main() -> None:
                 st.plotly_chart(fig_pt, use_container_width=True)
 
             with c_r:
-                if tgt == "CORED":
-                    fig_pt2 = go.Figure()
-                    tp_s = tvp_pt.iloc[::-1]
-                    fig_pt2.add_trace(go.Bar(
-                        y=tp_s["Degisken"], x=tp_s["BVAR_8C_pct"], name="CORED BVARX-SVO (8Ç)",
-                        orientation="h", marker_color=BBVA_ORANGE,
-                    ))
-                    fig_pt2.add_trace(go.Bar(
-                        y=tp_s["Degisken"], x=tp_s["Kisa_Donem_pct"], name="Ortho3 TVP-Phillips (2025Q4)",
-                        orientation="h", marker_color=BBVA_BLUE,
-                    ))
-                    bbva_fig(fig_pt2, "Model Karşılaştırması: Ortho3 TVP-Phillips vs CORED BVAR (%)", height=480, ytitle="")
-                    fig_pt2.update_layout(barmode="group", xaxis=dict(title="Toplam Geçişkenlik (%)", range=[0, 58]))
-                    st.plotly_chart(fig_pt2, use_container_width=True)
-                else:
-                    # CORED (v1) vs CPI (v2) 8Ç Geçişkenlik Karşılaştırması
-                    cored_an = engine.compute_live_pt_and_fevd(
-                        st.session_state["model_states"]["CORED"]["bvar_post"], H=12, max_draws=600, target="CORED"
-                    )
-                    m_cmp = pd.merge(
-                        cored_an["pt_summary_df"][["Şok / Değişken", "Etki (h=0, %)", "8 Çeyrek (%)"]].rename(
-                            columns={"Etki (h=0, %)": "CORED_h0", "8 Çeyrek (%)": "CORED_8C"}
-                        ),
-                        pt_df[["Şok / Değişken", "Etki (h=0, %)", "8 Çeyrek (%)"]].rename(
-                            columns={"Etki (h=0, %)": "CPI_h0", "8 Çeyrek (%)": "CPI_8C"}
-                        ),
-                        on="Şok / Değişken",
-                    ).sort_values("CPI_8C", ascending=True)
-                    fig_pt2 = go.Figure()
-                    fig_pt2.add_trace(go.Bar(
-                        y=m_cmp["Şok / Değişken"], x=m_cmp["CORED_8C"], name="Çekirdek CORED (v1, 8Ç)",
-                        orientation="h", marker_color=BBVA_ORANGE,
-                        text=m_cmp["CORED_8C"].map(lambda v: f"{v:.1f}%"), textposition="outside",
-                    ))
-                    fig_pt2.add_trace(go.Bar(
-                        y=m_cmp["Şok / Değişken"], x=m_cmp["CPI_8C"], name="Manşet CPI (v2, 8Ç)",
-                        orientation="h", marker_color=BBVA_BLUE,
-                        text=m_cmp["CPI_8C"].map(lambda v: f"{v:.1f}%"), textposition="outside",
-                    ))
-                    bbva_fig(fig_pt2, "Versiyon Karşılaştırması: Manşet CPI (v2) vs Çekirdek CORED (v1) — 8Ç (%)", height=480, ytitle="")
-                    fig_pt2.update_layout(barmode="group", xaxis=dict(title="8 Çeyrek Kümülatif Geçişkenlik (%)", range=[0, 58]))
-                    st.plotly_chart(fig_pt2, use_container_width=True)
+                tvp_pt_cur = cur_st.get("tvp_pt")
+                if tvp_pt_cur is None:
+                    tvp_pt_cur = bundle["tvp_cpi_pt"] if tgt == "CPI" else bundle["tvp_pt"]
+                fig_pt2 = go.Figure()
+                tp_s = tvp_pt_cur.iloc[::-1]
+                fig_pt2.add_trace(go.Bar(
+                    y=tp_s["Kanal"], x=tp_s["Kisa_Donem_pct"], name=f"Tam-18 TVP Kısa Dönem ({tgt})",
+                    orientation="h", marker_color=BBVA_AQUA,
+                    text=tp_s["Kisa_Donem_pct"].map(lambda v: f"{v:.1f}%"), textposition="outside",
+                ))
+                fig_pt2.add_trace(go.Bar(
+                    y=tp_s["Kanal"], x=tp_s["Uzun_Donem_pct"], name=f"Tam-18 TVP Uzun Dönem ({tgt})",
+                    orientation="h", marker_color=BBVA_BLUE,
+                    text=tp_s["Uzun_Donem_pct"].map(lambda v: f"{v:.1f}%"), textposition="outside",
+                ))
+                bbva_fig(fig_pt2, f"Tam-18 Kalman TVP-Phillips ({tgt}): 2026Q4 Kısa & Uzun Dönem Geçişkenlikler (%)", height=480, ytitle="")
+                fig_pt2.update_layout(barmode="group", xaxis=dict(title="Geçişkenlik (%)", range=[0, 52]))
+                st.plotly_chart(fig_pt2, use_container_width=True)
 
             shock_opts = [c for c in pt_h_df.columns if c != "Ufuk_Ceyrek"]
             default_sh = [s for s in ["BASKET", "WAGE", "SERV", "BASICGOOD", "FOOD", "ENERGCPI", "ADMPRIC", "OGAP", "PENSION_BILL"] if s in shock_opts]
@@ -971,8 +921,8 @@ def main() -> None:
             f"2) Saf Şok Ayrıştırması (Villani Denge Ayrı — ECB/BEAR Standardı)",
             f"3) Sepet Bazlı (Yapısal Cholesky Denklem Ayrıştırması)",
         ]
-        if tgt == "CORED":
-            hd_opts.append("4) Ortho3 TVP-Phillips — Kesin Tarihsel Ayrıştırma (Saf Alt-Bileşenli)")
+        if cur_st.get("tvp_hd") is not None:
+            hd_opts.append(f"4) Tam-18 Kalman TVP-Phillips ({tgt}) — Kesin Tarihsel Ayrıştırma (Test-2)")
 
         hd_mode = hd_c1.radio("Tarihsel Ayrıştırma Yöntemi:", hd_opts, horizontal=False, key=f"hd_m_{tgt}")
         focus_start = hd_c2.selectbox("Başlangıç Dönemi Filtresi:", ["2018Q1 (Yakın Dönem Odak)", "2014Q1", "2010Q1", "2006Q2 (Tam Örneklem)"], index=0, key=f"hd_st_{tgt}")
@@ -1008,8 +958,8 @@ def main() -> None:
             bhd = (bundle["cpi_shock_hd"] if tgt == "CPI" else bundle["bvar_shock_hd"]).copy()
             fevd8_row = live_an["fevd_df"].loc[live_an["fevd_df"]["Ufuk_Ceyrek"] == 8, endo_names].iloc[0].to_numpy(float)
             w_hd = fevd8_row.copy()
-            w_hd[0] = 0.0
-            w_hd[3] = 0.0
+            w_hd[0] = 0.0  # OIL dengede 0
+            w_hd[3] = 0.0  # OGAP dengede 0
             w_hd = w_hd / max(float(np.sum(w_hd)), 1e-15)
             w_map = dict(zip(endo_names, w_hd))
 
@@ -1055,15 +1005,15 @@ def main() -> None:
             thd = cur_st["tvp_hd"].copy()
             hd_full_q = pd.DataFrame({
                 "Donem": thd["Donem"],
-                "Gercek": thd["CORED_Gercek_pct"],
+                "Gercek": thd["Gercek_pct"],
                 "Kur (BASKET)": thd["Kur_BASKET"],
                 "Ücret (WAGE)": thd["Ucret_WAGE"],
                 "Yönetilen (ADMPRIC)": thd["Yonetilen_ADMPRIC"],
                 "Çıktı Açığı (OGAP)": thd["Cikti_Acigi_OGAP"],
-                "Dış Maliyet (OIL+IMP)": thd["Dis_Maliyet_OIL_IMPORT"],
+                "Dış Maliyet (OIL+IMP)": thd["Petrol_OIL"] + thd["Ithalat_IMPORT"],
                 "Emekli (PENSION)": thd["Emekli_PENSION"],
                 "Saf Alt-Bileşen (u_E+u_F+u_S)": thd["Saf_u_ENERGCPI"] + thd["Saf_u_FOOD"] + thd["Saf_u_SERV"],
-                "Sabit + Atalet + Diğer": thd["Sabit_ve_Atalet"] + thd["Diger_Kontroller"] + thd["Model_Artigi"],
+                "Sabit + Atalet + Diğer": thd["Sabit_ve_Atalet"] + thd["Diger_Kontroller"] + thd["Artik_yp"],
             })
 
         hd_yoy_full = _hd_to_yoy(hd_full_q)
@@ -1072,6 +1022,7 @@ def main() -> None:
         comp_cols = [c for c in hd_plot_df.columns if c not in ("Donem", "Gercek")]
         hd_end_lbl = str(hd_plot_df["Donem"].iloc[-1]) if not hd_plot_df.empty else active_end_q
 
+        # 1) Çeyreksel Frekansta Yıllık (YoY %) Tarihsel Ayrıştırma
         if not hd_plot_yoy.empty:
             fig_hdy = go.Figure()
             for c in comp_cols:
@@ -1084,6 +1035,7 @@ def main() -> None:
             fig_hdy.update_layout(barmode="relative")
             st.plotly_chart(fig_hdy, use_container_width=True)
 
+        # 2) Çeyreklik (QoQ %) Tarihsel Ayrıştırma
         fig_hd = go.Figure()
         for c in comp_cols:
             fig_hd.add_trace(go.Bar(x=hd_plot_df["Donem"], y=hd_plot_df[c], name=c, marker_color=hd_palette_ext.get(c, BBVA_BLUE)))
@@ -1096,8 +1048,8 @@ def main() -> None:
         st.plotly_chart(fig_hd, use_container_width=True)
 
         hd_tb1, hd_tb2 = st.tabs([
-            "Yıllık (YoY %) Tarihsel Ayrıştırma Tablosu",
-            "Çeyreklik (QoQ %) Tarihsel Ayrıştırma Tablosu",
+            f"Yıllık (YoY %) Tarihsel Ayrıştırma Tablosu",
+            f"Çeyreklik (QoQ %) Tarihsel Ayrıştırma Tablosu",
         ])
         with hd_tb1:
             st.dataframe(hd_plot_yoy.round(2), use_container_width=True, hide_index=True)
@@ -1125,6 +1077,8 @@ def main() -> None:
                         "hist_sub": refit_out["hist_sub"],
                         "bvar_shd": refit_out["bvar_struct_hd"],
                         "tvp_hd": refit_out["tvp_hd"],
+                        "tvp_paths": refit_out.get("tvp_paths"),
+                        "tvp_pt": refit_out.get("tvp_pt"),
                         "fit_label": refit_out["label"],
                     }
                     new_end = str(refit_out["hist_sub"]["date"].iloc[-1]).upper()
@@ -1132,17 +1086,19 @@ def main() -> None:
                     r_n = engine.reconcile_annual_and_quarterly(q_n, a_n, cond_cols)
                     st.session_state["sim_results"][tgt] = engine.run_joint_simulation(
                         refit_out["bvar_post"], refit_out["tvp_post"], refit_out["hist_sub"],
-                        r_n, index_pension=True, run_tvp=(tgt == "CORED"), target=tgt,
+                        r_n, index_pension=True, run_tvp=(refit_out["tvp_post"] is not None), target=tgt,
                     )
                 st.success(f"{tgt} modeli {refit_out['label']} üzerinde güncellendi ve tahmin ufku {engine.build_forecast_quarters(new_end, 2031)[0]}–2031Q4 olarak hizalandı!")
                 st.rerun()
             if fc5.button("Varsayılana Sıfırla", use_container_width=True, key=f"btn_rst_{tgt}"):
                 st.session_state["model_states"][tgt] = {
                     "bvar_post": bundle["cpi_post"] if tgt == "CPI" else bundle["bvar_post"],
-                    "tvp_post": None if tgt == "CPI" else bundle["tvp_post"],
+                    "tvp_post": bundle.get("tvp_cpi_post") if tgt == "CPI" else bundle["tvp_post"],
                     "hist_sub": bundle["hist_sub"],
                     "bvar_shd": bundle["cpi_struct_hd"] if tgt == "CPI" else bundle["bvar_struct_hd"],
-                    "tvp_hd": None if tgt == "CPI" else bundle["tvp_hd"],
+                    "tvp_hd": bundle.get("tvp_cpi_hd") if tgt == "CPI" else bundle["tvp_hd"],
+                    "tvp_paths": bundle.get("tvp_cpi_coef_paths") if tgt == "CPI" else bundle["tvp_coef_paths"],
+                    "tvp_pt": bundle.get("tvp_cpi_pt") if tgt == "CPI" else bundle["tvp_pt"],
                     "fit_label": default_labels[tgt],
                 }
                 a_0, q_0 = get_default_conditions_pct(default_end, target=tgt, full_hist_sub=bundle["hist_sub"])
@@ -1151,7 +1107,7 @@ def main() -> None:
                     st.session_state["model_states"][tgt]["bvar_post"],
                     st.session_state["model_states"][tgt]["tvp_post"],
                     bundle["hist_sub"],
-                    r_0, index_pension=True, run_tvp=(tgt == "CORED"), target=tgt,
+                    r_0, index_pension=True, run_tvp=(st.session_state["model_states"][tgt]["tvp_post"] is not None), target=tgt,
                 )
                 st.rerun()
 
@@ -1167,11 +1123,7 @@ def main() -> None:
             unsafe_allow_html=True,
         )
         idx_pens = sc2.checkbox("PENSION boş bırakılırsa 6A enflasyona otomatik endeksle", value=True, key=f"chk_pens_{tgt}")
-        if tgt == "CORED":
-            run_tvp_opt = sc3.checkbox("Ortho3 TVP-Phillips sonuçlarını da üret", value=True, key="chk_tvp_cored")
-        else:
-            run_tvp_opt = False
-            sc3.markdown("<div style='font-size:0.82rem; color:#5A6B82; padding-top:0.35rem;'>Manşet CPI (v2) modunda yalnızca 11 değişkenli BVARX-SVO çalıştırılır.</div>", unsafe_allow_html=True)
+        run_tvp_opt = sc3.checkbox(f"Tam-18 Kalman TVP-Phillips ({tgt}) sonuçlarını da üret", value=True, key=f"chk_tvp_{tgt}")
         preset_mode = sc4.selectbox("Koşul Şablonu:", [f"Baz Koşullu Senaryo ({fc_start_q}–2031Q4)", "Saf Koşulsuz (Unconditional)"], key=f"preset_{tgt}")
         st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1400,8 +1352,8 @@ def main() -> None:
                 st.plotly_chart(fig_mq, use_container_width=True)
 
                 dc_tb1, dc_tb2 = st.tabs([
-                    "Yıllık (YoY %) Ayrıştırma Tablosu",
-                    "Çeyreklik (QoQ %) Ayrıştırma Tablosu",
+                    f"Yıllık (YoY %) Ayrıştırma Tablosu",
+                    f"Çeyreklik (QoQ %) Ayrıştırma Tablosu",
                 ])
                 with dc_tb1:
                     if my is not None and not my.empty:
@@ -1442,7 +1394,7 @@ def main() -> None:
                     "Ücret (WAGE)": tvp_dc["Ucret_WAGE"],
                     "Yönetilen (ADMPRIC)": tvp_dc["Yonetilen_ADMPRIC"],
                     "Çıktı Açığı (OGAP)": tvp_dc["Cikti_Acigi_OGAP"],
-                    "Dış Maliyet (OIL+IMP)": tvp_dc["Dis_Maliyet_OIL_IMPORT"],
+                    "Dış Maliyet (OIL+IMP)": tvp_dc["Petrol_OIL"] + tvp_dc["Ithalat_IMPORT"],
                     "Emekli (PENSION)": tvp_dc["Emekli_PENSION"],
                     "Saf Alt-Bileşen (u_E+u_F+u_S)": tvp_dc["Saf_u_ENERGCPI"] + tvp_dc["Saf_u_FOOD"] + tvp_dc["Saf_u_SERV"],
                     "Sabit + Atalet + Diğer": tvp_dc["Sabit_ve_Atalet"] + tvp_dc["Diger_Kontroller"],
@@ -1451,13 +1403,13 @@ def main() -> None:
                 for c in [col for col in t_plot.columns if col != "Donem"]:
                     fig_tdc.add_trace(go.Bar(x=t_plot["Donem"], y=t_plot[c], name=c, marker_color=DECOMP_PALETTE.get(c, BBVA_BLUE)))
                 fig_tdc.add_trace(go.Scatter(
-                    x=tvp_dc["Donem"], y=tvp_dc["Tahmin_Medyan_pct"], mode="lines+markers",
-                    line=dict(color="#111111", width=2.8), name="Ortho3 TVP Medyan (%)",
+                    x=tvp_dc["Donem"], y=tvp_dc["TVP_Tahmin_pct"], mode="lines+markers",
+                    line=dict(color="#111111", width=2.8), name=f"Tam-18 TVP ({tgt}) Medyan (%)",
                 ))
-                bbva_fig(fig_tdc, "Alternatif Model (Ortho3 TVP-Phillips): Dinamik Tahmin Ayrıştırması (yp)", height=430, ytitle="Katkı / CORED (%)")
+                bbva_fig(fig_tdc, f"Alternatif Model (Tam-18 Kalman TVP-Phillips — {tgt}): Dinamik Tahmin Ayrıştırması (yp)", height=430, ytitle=f"Katkı / {tgt} (%)")
                 fig_tdc.update_layout(barmode="relative")
                 st.plotly_chart(fig_tdc, use_container_width=True)
-                st.markdown("#### Ortho3 TVP-Phillips Tahmin Ayrıştırması Sayısal Tablosu (Yüzde Puan)")
+                st.markdown(f"#### Tam-18 Kalman TVP-Phillips ({tgt}) Tahmin Ayrıştırması Sayısal Tablosu (Yüzde Puan)")
                 st.dataframe(tvp_dc.round(2), use_container_width=True, hide_index=True)
 
         with res_t3:
@@ -1534,6 +1486,7 @@ def main() -> None:
                 cmp_dict = {nm: sc_map[nm] for nm in sel_scens}
                 sc_pal = [BBVA_NAVY, BBVA_ORANGE, BBVA_AQUA, BBVA_GREEN, BBVA_PURPLE, BBVA_RED, BBVA_BLUE]
 
+                # 1) Üst Üste YoY Enflasyon Patikaları
                 fig_cyoy = go.Figure()
                 for idx, nm in enumerate(sel_scens):
                     dy = cmp_dict[nm]["yoy_all"]
@@ -1545,6 +1498,7 @@ def main() -> None:
                 bbva_fig(fig_cyoy, f"Senaryo Karşılaştırması — Çeyreksel Frekansta Yıllık {tgt} (YoY %)", height=390)
                 st.plotly_chart(fig_cyoy, use_container_width=True)
 
+                # 2) Yan Yana QoQ ve Yıllık Bileşik Bar
                 cc_l, cc_r = st.columns([1.1, 1.0])
                 with cc_l:
                     fig_cqoq = go.Figure()
@@ -1570,6 +1524,7 @@ def main() -> None:
                     fig_cann.update_layout(barmode="group")
                     st.plotly_chart(fig_cann, use_container_width=True)
 
+                # 3) Yıllık Karşılaştırma & Baz Fark Tablosu + Çoklu Excel İndir
                 ann_cmp = pd.DataFrame({"Yil": cmp_dict[sel_scens[0]]["ann_target"]["Yil"].tolist()})
                 for nm in sel_scens:
                     ann_cmp[f"{nm} (%)"] = cmp_dict[nm]["ann_target"]["Medyan_pct"].to_numpy(float)
@@ -1592,6 +1547,7 @@ def main() -> None:
                 )
                 st.dataframe(ann_cmp.round(2), use_container_width=True, hide_index=True)
 
+                # 4) Diğer Değişkenler İçin Senaryo Karşılaştırması
                 other_v = st.selectbox(
                     "Diğer Endojen Değişkenlerde Senaryo Karşılaştır (YoY %):",
                     [v for v in endo_names if v != tgt],

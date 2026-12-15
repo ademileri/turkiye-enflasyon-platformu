@@ -1,0 +1,27 @@
+{
+  "target": "CPI",
+  "model_name": "Kara & Sarıkaya (2021) Tam-18 Kalman TVP-Phillips (Test-2 — CPI)",
+  "sample": "2006Q2–2026Q4",
+  "T": 83,
+  "stage1_r2": {
+    "SERV": 0.929,
+    "FOOD": 0.8583,
+    "ENERGCPI": 0.4554,
+    "IMPORT_NONOIL": 0.7196
+  },
+  "in_sample": {
+    "in_r2": 0.9965,
+    "in_rmse_yp": 0.27,
+    "v1_rmse_yp": 0.69,
+    "dw": 2.38,
+    "lb_q4_p": 0.3022
+  },
+  "oos_2025_2026": {
+    "tvp_rmse_2025_yp": 0.6,
+    "tvp_rmse_2026_yp": 0.68,
+    "tvp_rmse_8q_yp": 0.64,
+    "bvar_rmse_2025_yp": 0.41,
+    "bvar_rmse_2026_yp": 0.29,
+    "bvar_rmse_8q_yp": 0.36
+  }
+}
