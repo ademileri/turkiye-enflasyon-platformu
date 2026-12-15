@@ -460,6 +460,189 @@ def reconcile_annual_and_quarterly(
     return out.drop(columns=["Yil"])
 
 
+def compute_macro_shock_forecast_decomp(
+    bvar_post: dict,
+    hist_sub: pd.DataFrame,
+    df_cond_dec: pd.DataFrame,
+    index_pension: bool = True,
+    target: str = "CORED",
+    max_draws: int = 500,
+    seed: int = 2026,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Villani R2 ortalaması FEVD-8Ç ile ayrıştırılmış Makro Şok Bazlı (Toplam Etki)
+    hem Çeyreklik (QoQ %) hem Çeyreksel Frekansta Yıllık (YoY %) tahmin ayrıştırmasını üretir.
+    """
+    endo_names = get_endo_names(target)
+    idx_tgt = len(endo_names) - 1
+    hist_fdem = float(hist_sub["FDEM"].mean())
+
+    B_all = bvar_post["B"].astype(np.float64)
+    Atri_all = bvar_post["Atri"].astype(np.float64)
+    Psi_all = bvar_post["Psi_mat"].astype(np.float64)
+    h_last = bvar_post["h_last"].astype(np.float64)
+    mu_h = bvar_post["mu_h"].astype(np.float64)
+    phi = bvar_post["phi"].astype(np.float64)
+    sig2_h = bvar_post["sig2_h"].astype(np.float64)
+    Y_last_p = bvar_post["Y_last_p"].astype(np.float64)
+    D_last_p = bvar_post["D_last_p"].astype(np.float64)
+    init_pens_dev = float(bvar_post["last_pens_dev"][0]) if "last_pens_dev" in bvar_post else (0.005 - bvar_m.PENSION_EQ_MEAN_R2)
+
+    quarters = df_cond_dec["Donem"].astype(str).str.upper().tolist()
+    Y_cond = df_cond_dec[endo_names].to_numpy(float)
+    fdem_raw = pd.to_numeric(df_cond_dec["FDEM"], errors="coerce").to_numpy(float) if "FDEM" in df_cond_dec.columns else np.full(len(quarters), np.nan)
+    fdem_vec = np.where(np.isfinite(fdem_raw), fdem_raw, hist_fdem)
+    pens_cond = pd.to_numeric(df_cond_dec["PENSION"], errors="coerce").to_numpy(float) if "PENSION" in df_cond_dec.columns else np.full(len(quarters), np.nan)
+
+    R_tot, n, _ = B_all.shape
+    p = 2
+    H_f = len(quarters)
+    idxs = np.linspace(0, R_tot - 1, min(max_draws, R_tot), dtype=int)
+    M = len(idxs)
+    rng = np.random.default_rng(seed)
+    D_r2 = np.array([0.0, 1.0])
+    I_n = np.eye(n)
+    idx_fdem = bvar_m.EXO_NAMES.index("FDEM")
+    idx_sq1, idx_sq2, idx_sq3 = bvar_m.EXO_NAMES.index("S_Q1"), bvar_m.EXO_NAMES.index("S_Q2"), bvar_m.EXO_NAMES.index("S_Q3")
+    k_exo = len(bvar_m.EXO_NAMES)
+    n_lags = n * p
+
+    c_base = np.zeros((M, H_f))
+    c_shocks = np.zeros((M, H_f, n))
+    c_pens = np.zeros((M, H_f))
+    c_fdem = np.zeros((M, H_f))
+    c_seas = np.zeros((M, H_f))
+    tgt_tot = np.zeros((M, H_f))
+    fevd8_d = np.zeros((M, n))
+
+    for m_i, r in enumerate(idxs):
+        B = B_all[r]; A0 = Atri_all[r]; Psi = Psi_all[r]; mu_r2 = Psi @ D_r2
+        B_lags = B[:, :n_lags]; C_exo = B[:, n_lags:]
+        A0_inv = solve_triangular(A0, I_n, lower=True)
+        Phi_ma = bvar_m.compute_ma_matrices(B_lags, n, p, max(H_f, 8))
+
+        P_chol = A0_inv * np.exp(0.5 * mu_h[r])[None, :]
+        Th8 = np.einsum("hij,jk->hik", Phi_ma[:9], P_chol)[:, idx_tgt, :]
+        f8 = np.sum(Th8 ** 2, axis=0)
+        fevd8_d[m_i] = f8 / max(float(np.sum(f8)), 1e-15)
+
+        Y_hist = [Y_last_p[i].copy() for i in range(p)]
+        Y_tilde_hist = [Y_last_p[i] - Psi @ D_last_p[i] for i in range(p)]
+        h_cur = h_last[r].copy()
+        sig_h = np.sqrt(np.maximum(sig2_h[r], 1e-10))
+        prev_pens_dev = init_pens_dev
+
+        yt_init = [Y_tilde_hist[0].copy(), Y_tilde_hist[1].copy()]
+        for hh in range(H_f):
+            yn_i = B_lags @ np.concatenate([yt_init[-1], yt_init[-2]])
+            c_base[m_i, hh] = 100.0 * (mu_r2[idx_tgt] + yn_i[idx_tgt])
+            yt_init.append(yn_i)
+
+        eps_path = np.zeros((H_f, n))
+        x_path = np.zeros((H_f, k_exo))
+        for hh, q in enumerate(quarters):
+            ql = q.lower()
+            x_exo = np.zeros(k_exo)
+            x_exo[idx_fdem] = fdem_vec[hh] - bvar_m.FDEM_EQ_MEAN
+            x_exo[idx_sq1] = (1.0 if ql.endswith("q1") else 0.0) - 0.25
+            x_exo[idx_sq2] = (1.0 if ql.endswith("q2") else 0.0) - 0.25
+            x_exo[idx_sq3] = (1.0 if ql.endswith("q3") else 0.0) - 0.25
+            if np.isfinite(pens_cond[hh]):
+                x_exo[bvar_m.PENS_EXO_IDX] = float(pens_cond[hh]) - bvar_m.PENSION_EQ_MEAN_R2
+            elif index_pension and (ql.endswith("q1") or ql.endswith("q3")):
+                pens_6m = max(float((1.0 + Y_hist[-1][idx_tgt]) * (1.0 + Y_hist[-2][idx_tgt]) - 1.0), 0.0)
+                x_exo[bvar_m.PENS_EXO_IDX] = pens_6m - bvar_m.PENSION_EQ_MEAN_R2
+            else:
+                x_exo[bvar_m.PENS_EXO_IDX] = 0.0 - bvar_m.PENSION_EQ_MEAN_R2
+            x_exo[bvar_m.PENS_L1_EXO_IDX] = prev_pens_dev
+            prev_pens_dev = x_exo[bvar_m.PENS_EXO_IDX]
+            x_path[hh] = x_exo
+
+            lags = np.concatenate([Y_tilde_hist[-1], Y_tilde_hist[-2]])
+            yhat = B @ np.concatenate([lags, x_exo])
+            h_cur = np.clip(mu_h[r] + phi[r] * (h_cur - mu_h[r]) + sig_h * rng.standard_normal(n), -12.0, 2.0)
+            sd_vec = np.exp(0.5 * h_cur)
+            e_vec = np.zeros(n)
+            for ii in range(n):
+                if not np.isnan(Y_cond[hh, ii]):
+                    e_vec[ii] = (Y_cond[hh, ii] - mu_r2[ii]) - yhat[ii]
+                else:
+                    cond_shift = -float(A0[ii, :ii] @ e_vec[:ii]) if ii > 0 else 0.0
+                    e_vec[ii] = cond_shift + sd_vec[ii] * rng.standard_normal()
+
+            eps_path[hh] = A0 @ e_vec
+            yt_new = yhat + e_vec
+            y_new = mu_r2 + yt_new
+            tgt_tot[m_i, hh] = 100.0 * y_new[idx_tgt]
+            Y_hist.append(y_new)
+            Y_tilde_hist.append(yt_new)
+
+        for hh in range(H_f):
+            for s in range(hh + 1):
+                M_hs = Phi_ma[hh - s, idx_tgt, :]
+                c_shocks[m_i, hh, :] += 100.0 * (M_hs @ A0_inv) * eps_path[s, :]
+                p_vec = C_exo[:, bvar_m.PENS_EXO_IDX] * x_path[s, bvar_m.PENS_EXO_IDX] + C_exo[:, bvar_m.PENS_L1_EXO_IDX] * x_path[s, bvar_m.PENS_L1_EXO_IDX]
+                f_vec = C_exo[:, idx_fdem] * x_path[s, idx_fdem]
+                c_pens[m_i, hh] += 100.0 * float(M_hs @ p_vec)
+                c_fdem[m_i, hh] += 100.0 * float(M_hs @ f_vec)
+                c_seas[m_i, hh] += 100.0 * float(M_hs @ (C_exo @ x_path[s] - p_vec - f_vec))
+
+    w = np.median(fevd8_d, axis=0)
+    # Uzun dönem dengesi 0 olan OGAP (idx=3) ve OIL (idx=0) denge enflasyonundan sabit pay almaz;
+    # yalnızca kendi dinamik şoklarıyla katkı verirler.
+    w[0] = 0.0
+    w[bvar_m.IDX_OGAP] = 0.0
+    w = w / max(float(np.sum(w)), 1e-15)
+    base = np.mean(c_base, axis=0)
+    sh = np.mean(c_shocks, axis=0)
+
+    qoq_df = pd.DataFrame({
+        "Donem": quarters,
+        f"{target}_Mean_pct": np.mean(tgt_tot, axis=0),
+        "Kur_BASKET": sh[:, 2] + base * w[2],
+        "Ucret_WAGE": sh[:, 4] + base * w[4],
+        "Cikti_Acigi_OGAP": sh[:, 3] + base * w[3],
+        "Hizmet_SERV": sh[:, 9] + base * w[9],
+        "Gida_TemelMal": sh[:, 7] + sh[:, 8] + base * (w[7] + w[8]),
+        "Enerji_Yonetilen": sh[:, 5] + sh[:, 6] + base * (w[5] + w[6]),
+        "Dis_Maliyet_OIL_IMP": sh[:, 0] + sh[:, 1] + base * (w[0] + w[1]),
+        "Emekli_PENSION": np.mean(c_pens, axis=0),
+        f"{target}_Atalet_Oz": sh[:, 10] + base * w[10] + np.mean(c_seas, axis=0),
+        "Dis_Talep_FDEM": np.mean(c_fdem, axis=0),
+    })
+
+    def _to_yoy(df_q: pd.DataFrame) -> pd.DataFrame:
+        comp_cols = [c for c in df_q.columns if c not in ("Donem", f"{target}_Mean_pct")]
+        yoy_rows = []
+        q_rates = df_q[f"{target}_Mean_pct"].to_numpy(float)
+        for i in range(3, H_f):
+            yoy_tot = 100.0 * (float(np.prod(1.0 + q_rates[i - 3 : i + 1] / 100.0)) - 1.0)
+            lin_sum = float(np.sum(q_rates[i - 3 : i + 1]))
+            kappa = (yoy_tot / lin_sum) if abs(lin_sum) > 1e-6 else 1.0
+            row_y = {"Donem": quarters[i], f"{target}_YoY_pct": yoy_tot}
+            for c in comp_cols:
+                row_y[c] = kappa * float(np.sum(df_q[c].iloc[i - 3 : i + 1]))
+            yoy_rows.append(row_y)
+        return pd.DataFrame(yoy_rows)
+
+    pure_qoq_df = pd.DataFrame({
+        "Donem": quarters,
+        f"{target}_Mean_pct": np.mean(tgt_tot, axis=0),
+        "Villani_Denge_Baslangic": base,
+        "Kur_BASKET": sh[:, 2],
+        "Ucret_WAGE": sh[:, 4],
+        "Cikti_Acigi_OGAP": sh[:, 3],
+        "Hizmet_SERV": sh[:, 9],
+        "Gida_TemelMal": sh[:, 7] + sh[:, 8],
+        "Enerji_Yonetilen": sh[:, 5] + sh[:, 6],
+        "Dis_Maliyet_OIL_IMP": sh[:, 0] + sh[:, 1],
+        "Emekli_PENSION": np.mean(c_pens, axis=0),
+        f"{target}_Atalet_Oz": sh[:, 10] + np.mean(c_seas, axis=0),
+        "Dis_Talep_FDEM": np.mean(c_fdem, axis=0),
+    })
+
+    return qoq_df, _to_yoy(qoq_df), pure_qoq_df, _to_yoy(pure_qoq_df)
+
+
 def run_joint_simulation(
     bvar_post: dict,
     tvp_post: dict | None,
@@ -647,6 +830,10 @@ def run_joint_simulation(
     cond_report["PENSION_Uygulanan_pct"] = q_bvar["PENSION_Implied_Med_pct"].to_numpy(float)
     cond_report["FDEM_Uygulanan_pct"] = q_bvar["FDEM_Used_pct"].to_numpy(float)
 
+    macro_dc_qoq, macro_dc_yoy, pure_dc_qoq, pure_dc_yoy = compute_macro_shock_forecast_decomp(
+        bvar_post, hist_sub, df_cond_dec, index_pension=index_pension, target=target, max_draws=500, seed=2026
+    )
+
     return {
         "target": target,
         "q_target": q_bvar,
@@ -654,6 +841,10 @@ def run_joint_simulation(
         "q_cored": q_bvar,
         "ann_cored": ann_bvar,
         "bvar_decomp": res_bvar["decomp"],
+        "macro_decomp_qoq": macro_dc_qoq,
+        "macro_decomp_yoy": macro_dc_yoy,
+        "pure_decomp_qoq": pure_dc_qoq,
+        "pure_decomp_yoy": pure_dc_yoy,
         "tvp_decomp": tvp_decomp_df,
         "yoy_all": yoy_all,
         "tvp_yoy": tvp_yoy_df,

@@ -1265,30 +1265,99 @@ def main() -> None:
             st.dataframe(q_tgt.round(2), use_container_width=True, hide_index=True)
 
         with res_t2:
-            b_plot = pd.DataFrame({
-                "Donem": bvar_dc["Donem"],
-                "Kur (BASKET)": bvar_dc["Kur_BASKET"],
-                "Ücret (WAGE)": bvar_dc["Ucret_WAGE"],
-                "Hizmet (SERV)": bvar_dc["Hizmet_SERV"],
-                "Temel Mal (BASICGOOD)": bvar_dc["TemelMal_BASICGOOD"] if "TemelMal_BASICGOOD" in bvar_dc.columns else 0.0,
-                "Gıda (FOOD)": bvar_dc["Gida_FOOD"],
-                "Enerji + Yönetilen": bvar_dc["Enerji_ve_Yonetilen"],
-                f"{tgt} Ataleti": bvar_dc[f"{tgt}_Ataleti"],
-                "Emekli (PENSION)": bvar_dc["Emekli_PENSION"],
-                "Saf Sabit (c) + Diğer": bvar_dc["Saf_Sabit_c"] + bvar_dc["Dis_Maliyet_ve_OGAP"] + bvar_dc["FDEM_ve_Mevsimsellik"],
-            })
-            fig_bdc = go.Figure()
-            for c in [col for col in b_plot.columns if col != "Donem"]:
-                fig_bdc.add_trace(go.Bar(x=b_plot["Donem"], y=b_plot[c], name=c, marker_color=DECOMP_PALETTE.get(c, BBVA_BLUE)))
-            fig_bdc.add_trace(go.Scatter(
-                x=bvar_dc["Donem"], y=bvar_dc[f"{tgt}_Med_pct"], mode="lines+markers",
-                line=dict(color="#111111", width=2.8), name=f"BVAR {tgt} Medyan (%)",
-            ))
-            bbva_fig(fig_bdc, f"BVARX-SVO ({tgt}): Yapısal Cholesky Tahmin Ayrıştırması (Villani Açılımlı, yp)", height=440, ytitle=f"Katkı / {tgt} (%)")
-            fig_bdc.update_layout(barmode="relative")
-            st.plotly_chart(fig_bdc, use_container_width=True)
-            st.markdown(f"#### BVARX-SVO ({tgt}) Tahmin Ayrıştırması Sayısal Tablosu (Yüzde Puan)")
-            st.dataframe(bvar_dc.round(2), use_container_width=True, hide_index=True)
+            dc_view = st.radio(
+                "Tahmin Ayrıştırması Yöntemi:",
+                [
+                    "1) Makro Şok Bazlı (Villani FEVD Ayrıştırılmış — Sunumluk)",
+                    "2) Saf Şok Ayrıştırması (Villani Denge Ayrı — ECB/BEAR Standardı)",
+                    "3) Sepet Bazlı (Yapısal Cholesky Denklem Ayrıştırması)",
+                ],
+                horizontal=False,
+                key=f"dc_view_{tgt}",
+            )
+
+            if ("Makro Şok Bazlı" in dc_view or "Saf Şok" in dc_view) and sr.get("macro_decomp_qoq") is not None:
+                is_pure = "Saf Şok" in dc_view
+                mq = sr["pure_decomp_qoq"] if is_pure else sr["macro_decomp_qoq"]
+                my = sr["pure_decomp_yoy"] if is_pure else sr["macro_decomp_yoy"]
+                m_cols_map = []
+                if is_pure:
+                    m_cols_map.append(("Villani_Denge_Baslangic", "Villani Denge + Başlangıç", "#CBD5E1"))
+                m_cols_map.extend([
+                    ("Kur_BASKET", "Kur (BASKET)", BBVA_NAVY),
+                    ("Ucret_WAGE", "Ücret (WAGE)", BBVA_BLUE),
+                    ("Cikti_Acigi_OGAP", "Çıktı Açığı (OGAP)", "#117A65"),
+                    ("Hizmet_SERV", "Hizmet (Saf)", BBVA_AQUA),
+                    ("Gida_TemelMal", "Gıda + Temel Mal (Saf)", "#27AE60"),
+                    ("Enerji_Yonetilen", "Enerji + Yönetilen (Saf)", BBVA_ORANGE),
+                    ("Dis_Maliyet_OIL_IMP", "Dış Maliyet (OIL+IMP)", BBVA_PURPLE),
+                    ("Emekli_PENSION", "Emekli (PENSION)", BBVA_GOLD),
+                    (f"{tgt}_Atalet_Oz", f"{tgt} Ataleti / Öz", "#95A5A6"),
+                    ("Dis_Talep_FDEM", "Dış Talep (FDEM)", "#D5DBDB"),
+                ])
+                if is_pure:
+                    st.caption("Kanonik Waggoner–Zha (1999) / ECB BEAR yapısal şok ayrıştırması: Villani (2009) uzun dönem dengesi + başlangıç koşulu ayrı gösterilir; renkli çubuklar yalnızca dengeden sapma yaratan yapısal şoklardır.")
+                else:
+                    st.caption("Dinamik katkılar Waggoner–Zha (1999) yapısal MA şok ayrıştırmasına dayanır; Villani (2009) uzun dönem dengesi sıfır-ortalamalı OGAP ve OIL hariç tutularak 8Ç FEVD ağırlıklarıyla nominal sürücülere dağıtılmıştır.")
+
+                title_tag = "Saf Şok (Villani Denge Ayrı)" if is_pure else "Makro Şok (Villani FEVD Ayrıştırılmış)"
+                if my is not None and not my.empty:
+                    fig_my = go.Figure()
+                    for col_k, lbl_k, clr_k in m_cols_map:
+                        fig_my.add_trace(go.Bar(x=my["Donem"], y=my[col_k], name=lbl_k, marker_color=clr_k))
+                    fig_my.add_trace(go.Scatter(
+                        x=my["Donem"], y=my[f"{tgt}_YoY_pct"], mode="lines+markers",
+                        line=dict(color="#111111", width=2.8), name=f"BVAR {tgt} YoY (%)",
+                    ))
+                    bbva_fig(fig_my, f"BVARX-SVO ({tgt}): Çeyreksel Frekansta Yıllık (YoY %) {title_tag}", height=440, ytitle=f"Yıllık Katkı / {tgt} (%)")
+                    fig_my.update_layout(barmode="relative")
+                    st.plotly_chart(fig_my, use_container_width=True)
+
+                fig_mq = go.Figure()
+                for col_k, lbl_k, clr_k in m_cols_map:
+                    fig_mq.add_trace(go.Bar(x=mq["Donem"], y=mq[col_k], name=lbl_k, marker_color=clr_k))
+                fig_mq.add_trace(go.Scatter(
+                    x=mq["Donem"], y=mq[f"{tgt}_Mean_pct"], mode="lines+markers",
+                    line=dict(color="#111111", width=2.8), name=f"BVAR {tgt} QoQ (%)",
+                ))
+                bbva_fig(fig_mq, f"BVARX-SVO ({tgt}): Çeyreklik (QoQ %) {title_tag}", height=430, ytitle=f"Çeyreklik Katkı / {tgt} (%)")
+                fig_mq.update_layout(barmode="relative")
+                st.plotly_chart(fig_mq, use_container_width=True)
+
+                dc_tb1, dc_tb2 = st.tabs([
+                    "Yıllık (YoY %) Ayrıştırma Tablosu",
+                    "Çeyreklik (QoQ %) Ayrıştırma Tablosu",
+                ])
+                with dc_tb1:
+                    if my is not None and not my.empty:
+                        st.dataframe(my.round(2), use_container_width=True, hide_index=True)
+                with dc_tb2:
+                    st.dataframe(mq.round(2), use_container_width=True, hide_index=True)
+            else:
+                b_plot = pd.DataFrame({
+                    "Donem": bvar_dc["Donem"],
+                    "Kur (BASKET)": bvar_dc["Kur_BASKET"],
+                    "Ücret (WAGE)": bvar_dc["Ucret_WAGE"],
+                    "Hizmet (SERV)": bvar_dc["Hizmet_SERV"],
+                    "Temel Mal (BASICGOOD)": bvar_dc["TemelMal_BASICGOOD"] if "TemelMal_BASICGOOD" in bvar_dc.columns else 0.0,
+                    "Gıda (FOOD)": bvar_dc["Gida_FOOD"],
+                    "Enerji + Yönetilen": bvar_dc["Enerji_ve_Yonetilen"],
+                    f"{tgt} Ataleti": bvar_dc[f"{tgt}_Ataleti"],
+                    "Emekli (PENSION)": bvar_dc["Emekli_PENSION"],
+                    "Saf Sabit (c) + Diğer": bvar_dc["Saf_Sabit_c"] + bvar_dc["Dis_Maliyet_ve_OGAP"] + bvar_dc["FDEM_ve_Mevsimsellik"],
+                })
+                fig_bdc = go.Figure()
+                for c in [col for col in b_plot.columns if col != "Donem"]:
+                    fig_bdc.add_trace(go.Bar(x=b_plot["Donem"], y=b_plot[c], name=c, marker_color=DECOMP_PALETTE.get(c, BBVA_BLUE)))
+                fig_bdc.add_trace(go.Scatter(
+                    x=bvar_dc["Donem"], y=bvar_dc[f"{tgt}_Med_pct"], mode="lines+markers",
+                    line=dict(color="#111111", width=2.8), name=f"BVAR {tgt} Medyan (%)",
+                ))
+                bbva_fig(fig_bdc, f"BVARX-SVO ({tgt}): Sepet Bazlı (Yapısal Cholesky) Tahmin Ayrıştırması (yp)", height=440, ytitle=f"Katkı / {tgt} (%)")
+                fig_bdc.update_layout(barmode="relative")
+                st.plotly_chart(fig_bdc, use_container_width=True)
+                st.markdown(f"#### BVARX-SVO ({tgt}) Sepet Bazlı Ayrıştırma Sayısal Tablosu (Yüzde Puan)")
+                st.dataframe(bvar_dc.round(2), use_container_width=True, hide_index=True)
 
             if has_tvp and tvp_dc is not None and not tvp_dc.empty:
                 st.divider()
