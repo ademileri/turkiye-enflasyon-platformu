@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 import sys
@@ -381,9 +382,25 @@ def _get_app_password() -> str:
     return os.environ.get("APP_PASSWORD", "BBVA2026")
 
 
+def _auth_token(pwd: str) -> str:
+    """Şifreyi URL'de açığa çıkarmadan oturum kalıcılığı sağlayan imzalı HMAC belirteci."""
+    return hmac.new(pwd.encode("utf-8"), b"bbva_enflasyon_auth_v1", hashlib.sha256).hexdigest()[:24]
+
+
 def require_password() -> bool:
-    """BBVA Research kurumsal şifre giriş ekranı."""
+    """BBVA Research kurumsal şifre giriş ekranı (sayfa yenilemede oturumu korur)."""
+    expected = _get_app_password()
+    expected_tok = _auth_token(expected)
+
     if st.session_state.get("auth_ok", False):
+        return True
+
+    # Sayfa yenilendiğinde URL'deki imzalı oturum belirteciyle otomatik giriş
+    q_tok = st.query_params.get("auth", "")
+    if isinstance(q_tok, list):
+        q_tok = q_tok[0] if q_tok else ""
+    if q_tok and hmac.compare_digest(str(q_tok), expected_tok):
+        st.session_state["auth_ok"] = True
         return True
 
     st.markdown(
@@ -402,11 +419,13 @@ def require_password() -> bool:
         st.caption("Model sonuçlarına ve interaktif senaryo simülatörüne erişmek için paylaşım şifresini girin.")
         with st.form("login_form", clear_on_submit=False):
             pwd_in = st.text_input("Erişim Şifresi:", type="password", key="pwd_input")
+            remember = st.checkbox("Sayfa yenilendiğinde oturumu açık tut", value=True, key="pwd_rem")
             submitted = st.form_submit_button("Giriş Yap", type="primary", use_container_width=True)
         if submitted:
-            expected = _get_app_password()
             if hmac.compare_digest(pwd_in.strip(), expected):
                 st.session_state["auth_ok"] = True
+                if remember:
+                    st.query_params["auth"] = expected_tok
                 st.rerun()
             else:
                 st.error("Hatalı şifre. Lütfen tekrar deneyin.")
