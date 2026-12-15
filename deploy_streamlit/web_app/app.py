@@ -967,20 +967,74 @@ def main() -> None:
     with tabs[3]:
         hd_c1, hd_c2 = st.columns([1.8, 1.2])
         hd_opts = [
-            f"BVARX-SVO ({tgt}) — Yapısal Cholesky Değişken-Bazlı (Villani Açılımlı)",
-            f"BVARX-SVO ({tgt}) — Yapısal Şok-Bazlı (Villani Ortalama + Kümülatif Şoklar)",
+            f"1) Makro Şok Bazlı (Villani FEVD Ayrıştırılmış — YoY & QoQ)",
+            f"2) Saf Şok Ayrıştırması (Villani Denge Ayrı — ECB/BEAR Standardı)",
+            f"3) Sepet Bazlı (Yapısal Cholesky Denklem Ayrıştırması)",
         ]
         if tgt == "CORED":
-            hd_opts.insert(1, "Ortho3 TVP-Phillips — Kesin Tarihsel Ayrıştırma (Saf Alt-Bileşenli)")
+            hd_opts.append("4) Ortho3 TVP-Phillips — Kesin Tarihsel Ayrıştırma (Saf Alt-Bileşenli)")
 
         hd_mode = hd_c1.radio("Tarihsel Ayrıştırma Yöntemi:", hd_opts, horizontal=False, key=f"hd_m_{tgt}")
         focus_start = hd_c2.selectbox("Başlangıç Dönemi Filtresi:", ["2018Q1 (Yakın Dönem Odak)", "2014Q1", "2010Q1", "2006Q2 (Tam Örneklem)"], index=0, key=f"hd_st_{tgt}")
         st_q_filter = focus_start.split()[0]
 
-        if "Yapısal Cholesky Değişken-Bazlı" in hd_mode:
+        def _hd_to_yoy(df_q: pd.DataFrame) -> pd.DataFrame:
+            comp_c = [c for c in df_q.columns if c not in ("Donem", "Gercek")]
+            rates = df_q["Gercek"].to_numpy(float)
+            rows = []
+            for i in range(3, len(df_q)):
+                yoy_t = 100.0 * (float(np.prod(1.0 + rates[i - 3 : i + 1] / 100.0)) - 1.0)
+                lsum = float(np.sum(rates[i - 3 : i + 1]))
+                kap = (yoy_t / lsum) if abs(lsum) > 1e-6 else 1.0
+                r_y = {"Donem": df_q["Donem"].iloc[i], "Gercek": yoy_t}
+                for c in comp_c:
+                    r_y[c] = kap * float(np.sum(df_q[c].iloc[i - 3 : i + 1]))
+                rows.append(r_y)
+            return pd.DataFrame(rows)
+
+        hd_palette_ext = dict(DECOMP_PALETTE)
+        hd_palette_ext.update({
+            "Villani Denge + Başlangıç": "#CBD5E1",
+            "Hizmet (Saf)": BBVA_AQUA,
+            "Gıda + Temel Mal (Saf)": "#27AE60",
+            "Enerji + Yönetilen (Saf)": BBVA_ORANGE,
+            "Dış Maliyet (OIL+IMP)": BBVA_PURPLE,
+            f"{tgt} Ataleti / Öz": "#95A5A6",
+            "Dış Talep (FDEM)": "#D5DBDB",
+        })
+
+        if "Makro Şok Bazlı" in hd_mode or "Saf Şok" in hd_mode:
+            is_pure_hd = "Saf Şok" in hd_mode
+            bhd = (bundle["cpi_shock_hd"] if tgt == "CPI" else bundle["bvar_shock_hd"]).copy()
+            fevd8_row = live_an["fevd_df"].loc[live_an["fevd_df"]["Ufuk_Ceyrek"] == 8, endo_names].iloc[0].to_numpy(float)
+            w_hd = fevd8_row.copy()
+            w_hd[0] = 0.0
+            w_hd[3] = 0.0
+            w_hd = w_hd / max(float(np.sum(w_hd)), 1e-15)
+            w_map = dict(zip(endo_names, w_hd))
+
+            base_hd = bhd["Villani_Ortalama"] + bhd["Baslangic_Kosulu"]
+            bg_col = bhd["Sok_BASICGOOD"] if "Sok_BASICGOOD" in bhd.columns else 0.0
+            hd_dict = {"Donem": bhd["Çeyrek"], "Gercek": bhd[f"Gerçekleşen_{tgt}"]}
+            if is_pure_hd:
+                hd_dict["Villani Denge + Başlangıç"] = base_hd
+                mul = 0.0
+            else:
+                mul = 1.0
+            hd_dict["Kur (BASKET)"] = bhd["Sok_BASKET"] + mul * base_hd * w_map["BASKET"]
+            hd_dict["Ücret (WAGE)"] = bhd["Sok_WAGE"] + mul * base_hd * w_map["WAGE"]
+            hd_dict["Çıktı Açığı (OGAP)"] = bhd["Sok_OGAP"]
+            hd_dict["Hizmet (Saf)"] = bhd["Sok_SERV"] + mul * base_hd * w_map["SERV"]
+            hd_dict["Gıda + Temel Mal (Saf)"] = bhd["Sok_FOOD"] + bg_col + mul * base_hd * (w_map["FOOD"] + w_map.get("BASICGOOD", 0.0))
+            hd_dict["Enerji + Yönetilen (Saf)"] = bhd["Sok_ENERGCPI"] + bhd["Sok_ADMPRIC"] + mul * base_hd * (w_map["ENERGCPI"] + w_map["ADMPRIC"])
+            hd_dict["Dış Maliyet (OIL+IMP)"] = bhd["Sok_OIL"] + bhd["Sok_IMPORT"] + mul * base_hd * w_map["IMPORT"]
+            hd_dict["Emekli (PENSION)"] = bhd["Exo_PENSION_BILL"]
+            hd_dict[f"{tgt} Ataleti / Öz"] = bhd[f"Sok_{tgt}"] + mul * base_hd * w_map[tgt] + bhd["Exo_COVID"] + bhd["Exo_Mevsimsellik"]
+            hd_dict["Dış Talep (FDEM)"] = bhd["Exo_FDEM"]
+            hd_full_q = pd.DataFrame(hd_dict)
+        elif "Sepet Bazlı" in hd_mode:
             shd = cur_st["bvar_shd"].copy()
-            shd = shd[shd["Çeyrek"] >= st_q_filter].reset_index(drop=True)
-            hd_plot_df = pd.DataFrame({
+            hd_full_q = pd.DataFrame({
                 "Donem": shd["Çeyrek"],
                 "Gercek": shd[f"Gerçekleşen_{tgt}"],
                 "Kur (BASKET)": shd["Kur_BASKET"],
@@ -997,10 +1051,9 @@ def main() -> None:
                     + shd["Exo_FDEM"] + shd["Exo_COVID"] + shd["Exo_Mevsimsellik"] + shd[f"Yapisal_Artik_u_{tgt}"]
                 ),
             })
-        elif "Ortho3 TVP-Phillips" in hd_mode:
+        else:
             thd = cur_st["tvp_hd"].copy()
-            thd = thd[thd["Donem"] >= st_q_filter].reset_index(drop=True)
-            hd_plot_df = pd.DataFrame({
+            hd_full_q = pd.DataFrame({
                 "Donem": thd["Donem"],
                 "Gercek": thd["CORED_Gercek_pct"],
                 "Kur (BASKET)": thd["Kur_BASKET"],
@@ -1012,41 +1065,44 @@ def main() -> None:
                 "Saf Alt-Bileşen (u_E+u_F+u_S)": thd["Saf_u_ENERGCPI"] + thd["Saf_u_FOOD"] + thd["Saf_u_SERV"],
                 "Sabit + Atalet + Diğer": thd["Sabit_ve_Atalet"] + thd["Diger_Kontroller"] + thd["Model_Artigi"],
             })
-        else:
-            bhd = (bundle["cpi_shock_hd"] if tgt == "CPI" else bundle["bvar_shock_hd"]).copy()
-            bhd = bhd[bhd["Çeyrek"] >= st_q_filter].reset_index(drop=True)
-            hd_plot_df = pd.DataFrame({
-                "Donem": bhd["Çeyrek"],
-                "Gercek": bhd[f"Gerçekleşen_{tgt}"],
-                "Kur (BASKET)": bhd["Sok_BASKET"],
-                "Ücret (WAGE)": bhd["Sok_WAGE"],
-                "Hizmet (SERV)": bhd["Sok_SERV"],
-                "Temel Mal (BASICGOOD)": bhd["Sok_BASICGOOD"] if "Sok_BASICGOOD" in bhd.columns else 0.0,
-                "Gıda (FOOD)": bhd["Sok_FOOD"],
-                "Enerji + Yönetilen": bhd["Sok_ENERGCPI"] + bhd["Sok_ADMPRIC"],
-                "Çıktı Açığı (OGAP)": bhd["Sok_OGAP"],
-                "Emekli (PENSION)": bhd["Exo_PENSION_BILL"],
-                "Saf Sabit (c) + Diğer": (
-                    bhd["Villani_Ortalama"] + bhd["Baslangic_Kosulu"] + bhd["Sok_OIL"] + bhd["Sok_IMPORT"]
-                    + bhd[f"Sok_{tgt}"] + bhd["Exo_FDEM"] + bhd["Exo_COVID"] + bhd["Exo_Mevsimsellik"]
-                ),
-            })
+
+        hd_yoy_full = _hd_to_yoy(hd_full_q)
+        hd_plot_yoy = hd_yoy_full[hd_yoy_full["Donem"] >= st_q_filter].reset_index(drop=True)
+        hd_plot_df = hd_full_q[hd_full_q["Donem"] >= st_q_filter].reset_index(drop=True)
+        comp_cols = [c for c in hd_plot_df.columns if c not in ("Donem", "Gercek")]
+        hd_end_lbl = str(hd_plot_df["Donem"].iloc[-1]) if not hd_plot_df.empty else active_end_q
+
+        if not hd_plot_yoy.empty:
+            fig_hdy = go.Figure()
+            for c in comp_cols:
+                fig_hdy.add_trace(go.Bar(x=hd_plot_yoy["Donem"], y=hd_plot_yoy[c], name=c, marker_color=hd_palette_ext.get(c, BBVA_BLUE)))
+            fig_hdy.add_trace(go.Scatter(
+                x=hd_plot_yoy["Donem"], y=hd_plot_yoy["Gercek"], mode="lines+markers",
+                line=dict(color="#111111", width=2.8), name=f"Gerçekleşen {tgt} YoY (%)",
+            ))
+            bbva_fig(fig_hdy, f"{tgt_tr} — Çeyreksel Frekansta Yıllık (YoY %) Tarihsel Ayrıştırması ({st_q_filter} – {hd_end_lbl})", height=460, ytitle="Yıllık Katkı / Enflasyon (%)")
+            fig_hdy.update_layout(barmode="relative")
+            st.plotly_chart(fig_hdy, use_container_width=True)
 
         fig_hd = go.Figure()
-        comp_cols = [c for c in hd_plot_df.columns if c not in ("Donem", "Gercek")]
         for c in comp_cols:
-            fig_hd.add_trace(go.Bar(x=hd_plot_df["Donem"], y=hd_plot_df[c], name=c, marker_color=DECOMP_PALETTE.get(c, BBVA_BLUE)))
+            fig_hd.add_trace(go.Bar(x=hd_plot_df["Donem"], y=hd_plot_df[c], name=c, marker_color=hd_palette_ext.get(c, BBVA_BLUE)))
         fig_hd.add_trace(go.Scatter(
             x=hd_plot_df["Donem"], y=hd_plot_df["Gercek"], mode="lines+markers",
-            line=dict(color="#111111", width=2.8), name=f"Gerçekleşen {tgt} (%)",
+            line=dict(color="#111111", width=2.8), name=f"Gerçekleşen {tgt} QoQ (%)",
         ))
-        hd_end_lbl = str(hd_plot_df["Donem"].iloc[-1]) if not hd_plot_df.empty else active_end_q
-        bbva_fig(fig_hd, f"{tgt_tr} Tarihsel Ayrıştırması ({st_q_filter} – {hd_end_lbl}, yp)", height=470, ytitle="Katkı / Enflasyon (%)")
+        bbva_fig(fig_hd, f"{tgt_tr} — Çeyreklik (QoQ %) Tarihsel Ayrıştırması ({st_q_filter} – {hd_end_lbl})", height=450, ytitle="Çeyreklik Katkı / Enflasyon (%)")
         fig_hd.update_layout(barmode="relative")
         st.plotly_chart(fig_hd, use_container_width=True)
 
-        st.markdown(f"#### Tarihsel Ayrıştırma Sayısal Tablosu (Yüzde Puan, Toplam = Gerçekleşen {tgt})")
-        st.dataframe(hd_plot_df.round(2), use_container_width=True, hide_index=True)
+        hd_tb1, hd_tb2 = st.tabs([
+            "Yıllık (YoY %) Tarihsel Ayrıştırma Tablosu",
+            "Çeyreklik (QoQ %) Tarihsel Ayrıştırma Tablosu",
+        ])
+        with hd_tb1:
+            st.dataframe(hd_plot_yoy.round(2), use_container_width=True, hide_index=True)
+        with hd_tb2:
+            st.dataframe(hd_plot_df.round(2), use_container_width=True, hide_index=True)
 
     # =========================================================================
     # SEKME 5: KOŞULLU / KOŞULSUZ TAHMİN & MODEL FİT KURULUMU
