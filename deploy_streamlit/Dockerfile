@@ -1,4 +1,4 @@
-# Türkiye Enflasyon & Makro Senaryo Analiz Platformu — 2-Mount (app + data) Hot-Reload Dockerfile
+# Türkiye Enflasyon & Makro Senaryo Analiz Platformu — All-in-One (App + Embedded WebDAV + Hot-Reload)
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -26,10 +26,11 @@ COPY model/      /app/seed/app/model/
 COPY data/       /app/seed/data/data/
 COPY outputs/    /app/seed/data/outputs/
 
-COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh && mkdir -p /app/mount_app /app/mount_data /app/live
+COPY webdav_server.py /app/webdav_server.py
+COPY entrypoint.sh    /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh && mkdir -p /app/mount_app /app/mount_data /app/dav_root
 
-EXPOSE 8501
+EXPOSE 8501 8080
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=25s --retries=3 \
     CMD curl --fail http://localhost:8501/_stcore/health || exit 1

@@ -19,9 +19,15 @@ fi
 ln -sfn /app/mount_data/data    /app/mount_app/data
 ln -sfn /app/mount_data/outputs /app/mount_app/outputs
 
-# WebDAV ile ortak okuma/yazma izni
-chmod -R a+rwX /app/mount_app /app/mount_data 2>/dev/null || true
+# 4) WebDAV kök klasörü (/app/dav_root/app ve /app/dav_root/data)
+mkdir -p /app/dav_root
+ln -sfn /app/mount_app  /app/dav_root/app
+ln -sfn /app/mount_data /app/dav_root/data
 
+# 5) Gömülü WebDAV sunucusunu arka planda başlat (port 8080)
+python /app/webdav_server.py &
+
+# 6) Ana uygulamayı hot-reload ile başlat (port 8501)
 cd /app/mount_app
 exec streamlit run /app/mount_app/web_app/app.py \
   --server.port=8501 \

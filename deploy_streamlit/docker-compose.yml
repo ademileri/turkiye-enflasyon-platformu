@@ -3,16 +3,34 @@ services:
     image: ghcr.io/ademileri/turkiye-enflasyon-platformu:latest
     container_name: turkiye-enflasyon-platformu
     restart: unless-stopped
-    ports:
-      - "${APP_PORT:-8501}:8501"
     environment:
       - APP_PASSWORD=${APP_PASSWORD:-BBVA2026}
+      - WEBDAV_USER=${WEBDAV_USER:-admin}
+      - WEBDAV_PASSWORD=${WEBDAV_PASSWORD:-Degistirin2026}
       - TZ=Europe/Istanbul
     volumes:
       - ./app:/app/mount_app
       - ./data:/app/mount_data
+    networks:
+      - traefik
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
+      # Traefik — Ana Uygulama (port 8501)
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik}"
+      - "traefik.http.routers.enflasyon-app.rule=Host(`${APP_DOMAIN}`)"
+      - "traefik.http.routers.enflasyon-app.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.enflasyon-app.tls=true"
+      - "traefik.http.routers.enflasyon-app.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.enflasyon-app.service=enflasyon-app"
+      - "traefik.http.services.enflasyon-app.loadbalancer.server.port=8501"
+      # Traefik — Gömülü WebDAV (port 8080)
+      - "traefik.http.routers.enflasyon-webdav.rule=Host(`${WEBDAV_DOMAIN}`)"
+      - "traefik.http.routers.enflasyon-webdav.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.enflasyon-webdav.tls=true"
+      - "traefik.http.routers.enflasyon-webdav.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.enflasyon-webdav.service=enflasyon-webdav"
+      - "traefik.http.services.enflasyon-webdav.loadbalancer.server.port=8080"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
       interval: 30s
@@ -24,26 +42,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  webdav:
-    image: bytemark/webdav:latest
-    container_name: webdav-enflasyon
-    restart: unless-stopped
-    ports:
-      - "${WEBDAV_PORT:-8080}:80"
-    environment:
-      - AUTH_TYPE=Basic
-      - USERNAME=${WEBDAV_USER:-admin}
-      - PASSWORD=${WEBDAV_PASSWORD:-Degistirin2026}
-      - TZ=Europe/Istanbul
-    volumes:
-      - ./app:/var/lib/dav/data/app
-      - ./data:/var/lib/dav/data/data
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "2"
 
   watchtower:
     image: containrrr/watchtower:latest
@@ -62,3 +60,8 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}
