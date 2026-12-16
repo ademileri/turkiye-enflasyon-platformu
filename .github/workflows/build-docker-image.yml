@@ -1,0 +1,52 @@
+name: Build & Push Docker Image (linux/amd64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Docker imaj etiketi (varsayılan: latest)"
+        required: false
+        default: "latest"
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu çek (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Docker Buildx kur
+        uses: docker/setup-buildx-action@v3
+
+      - name: GitHub Container Registry (GHCR) girişi
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: İmaj adını küçük harfe çevir
+        id: meta
+        run: |
+          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Docker imajını oluştur ve GHCR'a gönder (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./deploy_streamlit
+          file: ./deploy_streamlit/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_name }}:${{ inputs.tag || 'latest' }}
+            ${{ steps.meta.outputs.image_name }}:sha-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
