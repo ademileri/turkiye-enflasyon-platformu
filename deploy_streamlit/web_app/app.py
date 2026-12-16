@@ -79,6 +79,10 @@ st.markdown(
           background-color: {BBVA_BG} !important;
           color: {BBVA_NAVY} !important;
       }}
+      #MainMenu, footer, [data-testid="stDeployButton"], [data-testid="stToolbar"] {{
+          visibility: hidden !important;
+          display: none !important;
+      }}
       .block-container {{
           padding-top: 1.2rem !important;
           padding-bottom: 2.5rem !important;
@@ -342,6 +346,26 @@ def get_bundle() -> dict:
     return engine.load_static_bundle()
 
 
+@st.cache_resource(show_spinner=False)
+def get_cached_live_an(fit_label: str, tgt: str, _bvar_post: dict) -> dict:
+    """Aktif modelin Geçişkenlik, FEVD ve Villani Denge hesabını tüm oturumlar için önbelleğe alır."""
+    return engine.compute_live_pt_and_fevd(_bvar_post, H=12, max_draws=1000, target=tgt)
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_base_sim(
+    fit_label: str, tgt: str, active_end_q: str, _bvar_post: dict, _tvp_post: dict | None, _hist_sub: pd.DataFrame, _full_hist_sub: pd.DataFrame
+) -> dict:
+    """İlk açılış Baz Senaryosunu tüm ziyaretçiler için bir kez hesaplayıp önbellekte tutar."""
+    cond_cols = engine.get_cond_edit_cols(tgt)
+    ann0, q0 = get_default_conditions_pct(active_end_q, target=tgt, full_hist_sub=_full_hist_sub)
+    rec0 = engine.reconcile_annual_and_quarterly(q0, ann0, cond_cols)
+    return engine.run_joint_simulation(
+        _bvar_post, _tvp_post, _hist_sub,
+        rec0, index_pension=True, run_tvp=(_tvp_post is not None), target=tgt,
+    )
+
+
 def get_default_conditions_pct(
     last_fit_date: str = "2026Q4",
     target: str = "CORED",
@@ -395,11 +419,6 @@ def get_default_conditions_pct(
 
 
 def _get_app_password() -> str:
-    try:
-        if "APP_PASSWORD" in st.secrets:
-            return str(st.secrets["APP_PASSWORD"])
-    except Exception:
-        pass
     return os.environ.get("APP_PASSWORD", "BBVA2026")
 
 
@@ -546,18 +565,16 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    # İlk açılışta (veya yeni ayrıştırma alanları eklenmişse) aktif hedef için baz simülasyonu hazır yükle
+    # İlk açılışta (veya yeni ayrıştırma alanları eklenmişse) aktif hedef için baz simülasyonu önbellekten anında yükle
     if tgt not in st.session_state["sim_results"] or "pure_decomp_qoq" not in st.session_state["sim_results"][tgt]:
-        ann0, q0 = get_default_conditions_pct(active_end_q, target=tgt, full_hist_sub=bundle["hist_sub"])
-        rec0 = engine.reconcile_annual_and_quarterly(q0, ann0, cond_cols)
-        base_res = engine.run_joint_simulation(
-            cur_st["bvar_post"], cur_st["tvp_post"], cur_st["hist_sub"],
-            rec0, index_pension=True, run_tvp=(cur_st["tvp_post"] is not None), target=tgt,
+        base_res = get_cached_base_sim(
+            cur_st["fit_label"], tgt, active_end_q,
+            cur_st["bvar_post"], cur_st["tvp_post"], cur_st["hist_sub"], bundle["hist_sub"],
         )
         st.session_state["sim_results"][tgt] = base_res
         st.session_state["saved_scenarios"][tgt]["Baz Senaryo"] = base_res
 
-    live_an = engine.compute_live_pt_and_fevd(cur_st["bvar_post"], H=12, max_draws=1000, target=tgt)
+    live_an = get_cached_live_an(cur_st["fit_label"], tgt, cur_st["bvar_post"])
 
     tabs = st.tabs([
         "1. Modeller & Doğrulama",

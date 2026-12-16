@@ -5,6 +5,10 @@ backgroundColor = "#F4F6F9"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#072146"
 
+[client]
+toolbarMode = "minimal"
+showErrorDetails = false
+
 [browser]
 gatherUsageStats = false
 

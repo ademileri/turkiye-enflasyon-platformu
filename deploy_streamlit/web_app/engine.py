@@ -100,9 +100,13 @@ def load_static_bundle() -> dict:
     sub_full, Y_full, X_full, D_full = bvar_m.load_final_dataset(end_date=None)
     sub_full["OGAP"] = sub_full["OGAP_MVF_GENIS"]
 
-    bvar_struct_hd = bvar_m.compute_structural_historical_decomposition(
-        bvar_post, Y_full, X_full, D_full, sub_full["date"].tolist(), p=2, n_draws_hd=800
-    )
+    bvar_shd_p = PLOT_DATA_DIR / "final_structural_decomp.csv"
+    if bvar_shd_p.exists():
+        bvar_struct_hd = pd.read_csv(bvar_shd_p)
+    else:
+        bvar_struct_hd = bvar_m.compute_structural_historical_decomposition(
+            bvar_post, Y_full, X_full, D_full, sub_full["date"].tolist(), p=2, n_draws_hd=800
+        )
     bvar_shock_hd = pd.read_csv(PLOT_DATA_DIR / "final_historical_decomp.csv")
     tvp_hd = pd.read_csv(PLOT_DATA_DIR / "tvp_historical_decomp.csv")
     tvp_coef_paths = pd.read_csv(PLOT_DATA_DIR / "tvp_coef_paths.csv")
