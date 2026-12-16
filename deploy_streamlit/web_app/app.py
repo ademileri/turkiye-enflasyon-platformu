@@ -2,10 +2,10 @@
 
 6 Ana Sekme:
   1. Modeller, Değişkenler & Doğrulama (Metodoloji, Villani Dengeleri, 2025–2026 OOS Backtest, TVP Katsayı Yolları)
-  2. Geçişkenlikler & Varyans Ayrıştırması (BVAR 4Ç/8Ç vs Ortho3 TVP-Phillips, h=0..12 Eğrileri, FEVD + Tablolar)
+  2. Geçişkenlikler & Varyans Ayrıştırması (BVAR 4Ç/8Ç vs Tam-18 TVP-Phillips, h=0..12 Eğrileri, FEVD + Tablolar)
   3. BVAR Etki-Tepki (IRF) Analizi (+10 yp Emekli Şoku + İnteraktif 10-Değişken Şok Simülatörü & Tablolar)
-  4. Tarihsel Ayrıştırma (2005–2025 BVAR Yapısal Cholesky HD, BVAR Şok-Bazlı HD ve Ortho3 TVP-Phillips HD + Tablolar)
-  5. Koşullu / Koşulsuz Tahmin & Model Fit (Fit Dönemi Seçici, Ortho3 TVP Opsiyonu, Yıllık+Çeyreklik Hibrit Koşul Editörü)
+  4. Tarihsel Ayrıştırma (2005–2025 BVAR Yapısal Cholesky HD, BVAR Şok-Bazlı HD ve Tam-18 TVP-Phillips HD + Tablolar)
+  5. Koşullu / Koşulsuz Tahmin & Model Fit (Fit Dönemi Seçici, Tam-18 TVP Opsiyonu, Yıllık+Çeyreklik Hibrit Koşul Editörü)
   6. Simülasyon Sonuçları, Tahmin Ayrıştırması & Excel (CORED QoQ/YoY, BVAR vs TVP, Tahmin Ayrıştırması, 9 Değişken QoQ/YoY/Yıllık, 8-Sayfa Excel İndir)
 """
 
@@ -311,17 +311,23 @@ st.markdown(
 
 def bbva_fig(fig: go.Figure, title: str = "", height: int = 390, ytitle: str = "%") -> go.Figure:
     fig.update_layout(
-        title=dict(text=title, font=dict(size=14, color=BBVA_NAVY, family="sans-serif"), x=0.01),
-        height=height,
-        margin=dict(l=50, r=24, t=48, b=44),
+        title=dict(
+            text=title,
+            font=dict(size=13.5, color=BBVA_NAVY, family="sans-serif"),
+            x=0.01, xanchor="left",
+            y=0.97, yanchor="top", yref="container",
+        ),
+        height=height + 24,
+        margin=dict(l=48, r=20, t=86, b=42),
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
-        font=dict(family="sans-serif", size=11.5, color=BBVA_NAVY),
+        font=dict(family="sans-serif", size=11, color=BBVA_NAVY),
         yaxis=dict(title=ytitle, gridcolor="#EDF2F7", zerolinecolor="#CBD5E0", tickfont=dict(color=BBVA_NAVY)),
         xaxis=dict(gridcolor="#F7FAFC", showline=True, linecolor="#CBD5E0", tickfont=dict(color=BBVA_NAVY)),
         legend=dict(
-            orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0,
-            bgcolor="rgba(255,255,255,0.85)", font=dict(color=BBVA_NAVY, size=11),
+            orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0,
+            bgcolor="rgba(255,255,255,0.0)", font=dict(color=BBVA_NAVY, size=10.5),
+            entrywidth=0, tracegroupgap=4,
         ),
         hovermode="x unified",
     )
@@ -447,7 +453,7 @@ def require_password() -> bool:
         """
         <div class="bbva-header">
           <h1>Türkiye Enflasyon &amp; Makro Senaryo Analiz Platformu</h1>
-          <p>Yetkili Erişim &nbsp;|&nbsp; BVARX-SVO (CORED v1 &amp; CPI v2) &amp; Ortho3 TVP-Phillips</p>
+          <p>Yetkili Erişim &nbsp;|&nbsp; BVARX-SVO (CORED v1 &amp; CPI v2) &amp; Tam-18 TVP-Phillips</p>
         </div>
         """,
         unsafe_allow_html=True,
@@ -857,7 +863,7 @@ def main() -> None:
             st.markdown(f"#### BVARX-SVO ({tgt}) Ufuk Bazlı Geçişkenlik ve Güven Aralığı Tablosu")
             st.dataframe(pt_df.round(2), use_container_width=True, hide_index=True)
             if tgt == "CORED":
-                st.markdown("#### Ortho3 TVP-Phillips (2025Q4) Kısa/Uzun Dönem Geçişkenlik Tablosu")
+                st.markdown("#### Tam-18 TVP-Phillips (2025Q4) Kısa/Uzun Dönem Geçişkenlik Tablosu")
                 st.dataframe(tvp_pt.round(2), use_container_width=True, hide_index=True)
 
         with sub_p2:
@@ -1259,7 +1265,7 @@ def main() -> None:
             if has_tvp and tvp_yoy is not None:
                 fig_yoy.add_trace(go.Scatter(
                     x=tvp_yoy["Donem"], y=tvp_yoy["YoY_TVP_Med_pct"], mode="lines+markers",
-                    line=dict(color=BBVA_ORANGE, width=2.5, dash="dash"), name="Ortho3 TVP-Phillips CORED (YoY %)",
+                    line=dict(color=BBVA_ORANGE, width=2.5, dash="dash"), name="Tam-18 TVP-Phillips CORED (YoY %)",
                 ))
             bbva_fig(fig_yoy, f"Çeyreksel Frekansta Yıllık Kümülatif {tgt} Enflasyonu (YoY %, 2024Q1–2031Q4)", height=390)
             st.plotly_chart(fig_yoy, use_container_width=True)
@@ -1283,7 +1289,7 @@ def main() -> None:
                 if has_tvp and "TVP_Med_pct" in q_tgt.columns:
                     fig_qoq.add_trace(go.Scatter(
                         x=q_tgt["Donem"], y=q_tgt["TVP_Med_pct"], mode="lines+markers",
-                        line=dict(color=BBVA_ORANGE, width=2.3, dash="dash"), name="Ortho3 TVP (QoQ %)",
+                        line=dict(color=BBVA_ORANGE, width=2.3, dash="dash"), name="Tam-18 TVP (QoQ %)",
                     ))
                 bbva_fig(fig_qoq, f"Çeyreklik {tgt} Enflasyonu (QoQ %, {q_tgt['Donem'].iloc[0]}–{q_tgt['Donem'].iloc[-1]})", height=370)
                 st.plotly_chart(fig_qoq, use_container_width=True)
@@ -1296,7 +1302,7 @@ def main() -> None:
                 ))
                 if has_tvp and "Ortho3_TVP_pct" in ann_tgt.columns:
                     fig_ann.add_trace(go.Bar(
-                        x=ann_tgt["Yil"].astype(str), y=ann_tgt["Ortho3_TVP_pct"], name="Ortho3 TVP-Phillips",
+                        x=ann_tgt["Yil"].astype(str), y=ann_tgt["Ortho3_TVP_pct"], name="Tam-18 TVP-Phillips",
                         marker_color=BBVA_ORANGE, text=ann_tgt["Ortho3_TVP_pct"].map(lambda v: f"{v:.1f}%"), textposition="outside",
                     ))
                 bbva_fig(fig_ann, f"Takvim Yılı Yıllık Bileşik {tgt} Karşılaştırması (%)", height=370)
