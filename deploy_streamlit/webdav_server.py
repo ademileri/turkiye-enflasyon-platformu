@@ -18,7 +18,10 @@ def main() -> None:
     config = {
         "host": "0.0.0.0",
         "port": port,
-        "provider_mapping": {"/": root_path},
+        "provider_mapping": {
+            "/app": "/app/mount_app",
+            "/data": "/app/mount_data",
+        },
         "simple_dc": {
             "user_mapping": {
                 "*": {
