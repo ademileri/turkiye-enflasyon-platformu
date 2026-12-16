@@ -16,15 +16,10 @@ if [ ! -f /app/mount_data/data/data.xlsx ]; then
 fi
 
 # 3) Python Path(__file__).resolve().parent.parent yollarının bozulmaması için mount_app içinden data & outputs'a bağla
-ln -sfn /app/mount_data/data    /app/mount_app/data
-ln -sfn /app/mount_data/outputs /app/mount_app/outputs
+[ -e /app/mount_app/data ]    || ln -sfn /app/mount_data/data    /app/mount_app/data
+[ -e /app/mount_app/outputs ] || ln -sfn /app/mount_data/outputs /app/mount_app/outputs
 
-# 4) WebDAV kök klasörü (/app/dav_root/app ve /app/dav_root/data)
-mkdir -p /app/dav_root
-ln -sfn /app/mount_app  /app/dav_root/app
-ln -sfn /app/mount_data /app/dav_root/data
-
-# 5) Gömülü WebDAV sunucusunu arka planda başlat (port 8080)
+# 4) Gömülü WebDAV sunucusunu arka planda başlat (port 8080; /app/dav_root bağları imajda hazır)
 python /app/webdav_server.py &
 
 # 6) Ana uygulamayı hot-reload ile başlat (port 8501)
