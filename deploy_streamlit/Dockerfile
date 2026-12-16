@@ -28,7 +28,11 @@ COPY outputs/    /app/seed/data/outputs/
 
 COPY webdav_server.py /app/webdav_server.py
 COPY entrypoint.sh    /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh && mkdir -p /app/mount_app /app/mount_data /app/dav_root
+RUN chmod +x /app/entrypoint.sh \
+    && mkdir -p /app/mount_app /app/mount_data /app/dav_root \
+    && ln -sfn /app/mount_app  /app/dav_root/app \
+    && ln -sfn /app/mount_data /app/dav_root/data \
+    && chmod -R 777 /app/mount_app /app/mount_data /app/dav_root
 
 EXPOSE 8501 8080
 
