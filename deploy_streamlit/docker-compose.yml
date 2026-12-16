@@ -1,8 +1,6 @@
 services:
   enflasyon-platformu:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/ademileri/turkiye-enflasyon-platformu:latest
     container_name: turkiye-enflasyon-platformu
     restart: unless-stopped
     ports:
@@ -10,6 +8,8 @@ services:
     environment:
       - APP_PASSWORD=${APP_PASSWORD:-BBVA2026}
       - TZ=Europe/Istanbul
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
       interval: 30s
@@ -21,3 +21,22 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: watchtower-enflasyon
+    restart: unless-stopped
+    environment:
+      - WATCHTOWER_POLL_INTERVAL=300
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_LABEL_ENABLE=true
+      - TZ=Europe/Istanbul
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Private GHCR imajı için VPS'te `docker login ghcr.io` sonrası oluşan kimlik dosyası:
+      - ${HOME}/.docker/config.json:/config.json:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
