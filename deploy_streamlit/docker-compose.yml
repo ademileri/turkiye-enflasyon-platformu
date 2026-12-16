@@ -8,6 +8,9 @@ services:
     environment:
       - APP_PASSWORD=${APP_PASSWORD:-BBVA2026}
       - TZ=Europe/Istanbul
+    volumes:
+      - ./app:/app/mount_app
+      - ./data:/app/mount_data
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     healthcheck:
@@ -15,12 +18,32 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 20s
+      start_period: 25s
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
+
+  webdav:
+    image: bytemark/webdav:latest
+    container_name: webdav-enflasyon
+    restart: unless-stopped
+    ports:
+      - "${WEBDAV_PORT:-8080}:80"
+    environment:
+      - AUTH_TYPE=Basic
+      - USERNAME=${WEBDAV_USER:-admin}
+      - PASSWORD=${WEBDAV_PASSWORD:-Degistirin2026}
+      - TZ=Europe/Istanbul
+    volumes:
+      - ./app:/var/lib/dav/data/app
+      - ./data:/var/lib/dav/data/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
 
   watchtower:
     image: containrrr/watchtower:latest
@@ -33,7 +56,6 @@ services:
       - TZ=Europe/Istanbul
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      # Private GHCR imajı için VPS'te `docker login ghcr.io` sonrası oluşan kimlik dosyası:
       - ${HOME}/.docker/config.json:/config.json:ro
     logging:
       driver: "json-file"

@@ -694,15 +694,22 @@ def run_joint_simulation(
             df_cond_dec[exo_c] = np.nan
 
     sim_fn = cpi_m.simulate_bvar_cpi_conditional if target == "CPI" else f30.simulate_bvar_conditional_2030
-    res_bvar = sim_fn(
-        bvar_post, df_cond_dec, index_pension=index_pension, default_fdem=hist_fdem_mean_dec, seed=2026
-    )
-
     df_cond_nopens = df_cond_dec.copy()
     df_cond_nopens["PENSION"] = np.nan
-    res_nopens = sim_fn(
-        bvar_post, df_cond_nopens, index_pension=False, default_fdem=hist_fdem_mean_dec, seed=2026
-    )
+
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    n_workers = max(2, os.cpu_count() or 2)
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        f_main = pool.submit(
+            sim_fn, bvar_post, df_cond_dec, index_pension=index_pension, default_fdem=hist_fdem_mean_dec, seed=2026
+        )
+        f_nopens = pool.submit(
+            sim_fn, bvar_post, df_cond_nopens, index_pension=False, default_fdem=hist_fdem_mean_dec, seed=2026
+        )
+        res_bvar = f_main.result()
+        res_nopens = f_nopens.result()
 
     q_bvar = res_bvar["quarterly"].copy()
     q_bvar[f"{target}_NoPens_Med_pct"] = res_nopens["quarterly"][f"{target}_Med_pct"]
